@@ -128,6 +128,14 @@ typedef struct
     volatile uint16_t comm_delay_us = COMM_DELAY_DEFAULT_US; // parameter 64: commutation delay compensation, us (0 = off)
     volatile uint16_t input_filter_hz = 0;  // parameter 74: the position input filter, Hz (0 = off)
     volatile uint16_t vel_int_deadband = 0; // parameter 75: the velocity integral's deadband, ticks (0 = off)
+    volatile uint8_t setpoint_forward_ms = 0;     // parameter 94: how long the setpoint runs on after a command (0 = off)
+    volatile uint16_t setpoint_forward_loops = 0; // the same in control loops
+    volatile uint16_t setpoint_age = SETPOINT_AGE_NONE; // control loops since the last CAN position or PD command,
+                                                  // counted to setpoint_forward_loops and held there; SETPOINT_AGE_NONE
+                                                  // for a setpoint that stands still (UART, or none yet)
+    volatile int32_t setpoint_forward_last = 0;   // how far the setpoint ran on in this loop, ticks (0 when it did not)
+    volatile uint16_t overcurrent_mA = 0;         // parameter 96: the current error's threshold, mA (0 = off)
+    volatile float overcurrent_mA2 = 0.0f;        // its square, which the control loop compares
     volatile int16_t sound_limit_mv = SOUND_LIMIT_DEFAULT_MV; // parameter 81: the sound's voltage at most (batch 22)
     volatile uint8_t sound_axis = 1;        // parameter 82: 1 the q axis (default: much louder on the bench), 0 the d axis
     volatile uint8_t fast_trig = 0;      // parameter 65: 1 the transforms' sin/cos from the integer table (it was
@@ -149,7 +157,7 @@ typedef struct
     volatile bool Vbus_error = 0;        // Vbus voltage is too small or too large
     volatile bool Driver_error = 0;      // Driver reported error. 3 possible conditions: Undervoltage, thermal shutdown, overcurrent
     volatile bool Velocity_error = 0;    // We are moving too fast
-    volatile bool Current_error = 0;     // We go past max current
+    volatile bool Current_error = 0;     // The measured current stayed above parameter 96 (from 111; never set before)
     volatile bool ESTOP_error = 0;       // If we received estop command
     volatile bool Watchdog_error = 0;    // If we pass watchdog timeout time
     volatile bool CAN_init_error = 0;    // Set if CAN peripheral failed to initialize; CAN bus is skipped, UART stays usable

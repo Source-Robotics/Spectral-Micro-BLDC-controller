@@ -45,7 +45,8 @@ uint32_t Cogging_angle()
   return ((uint32_t)controller.Position_Raw * (uint32_t)controller.pole_pairs) & (CPR - 1);
 }
 
-/// @brief The anti-cogging current for this loop in mA, 0 when off. Called by Velocity_mode() and Position_mode().
+/// @brief The anti-cogging current for this loop in mA, 0 when off. Called by the velocity loop (Velocity_pi(), so
+/// velocity and position modes) and by Cogging_ff_pd_torque_mA().
 int32_t Cogging_ff_mA()
 {
   int32_t ff = 0;
@@ -79,6 +80,14 @@ int32_t Cogging_ff_mA()
   return ff;
 }
 
+/// @brief The anti-cogging current for PD and torque modes, mA: the same current when the set is switched on for
+/// them (parameter 95), 0 otherwise. The control loop calls it for those two modes only: a calibration, the encoder
+/// table and the watchdog's descend run the same current loop and must see none of it.
+int32_t Cogging_ff_pd_torque_mA()
+{
+  return (cogging.flags & COGGING_FLAG_PD_TORQUE) ? Cogging_ff_mA() : 0;
+}
+
 /// @brief Off, scale 100 %, every slot and value 0 (RAM only; Write_cogging_map() saves it).
 void Cogging_defaults()
 {
@@ -89,7 +98,7 @@ void Cogging_defaults()
   memset(cogging.table, 0, sizeof(cogging.table));
   cogging.version = COGGING_BLOCK_VERSION;
   cogging.scale = 100;
-  cogging.reserved = 0;
+  cogging.flags = 0;
 }
 
 /// @brief Clamp the block to what the firmware accepts.
@@ -99,6 +108,7 @@ void Cogging_sanitize()
     cogging.mode = COGGING_MODE_OFF;
   if (cogging.scale > COGGING_SCALE_MAX)
     cogging.scale = 100;
+  cogging.flags &= COGGING_FLAG_PD_TORQUE; // the bits this firmware knows
   for (int s = 0; s < COGGING_HARMONICS; s++)
     if (cogging.harmonic[s] > COGGING_MAX_HARMONIC)
       cogging.harmonic[s] = 0;

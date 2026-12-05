@@ -241,6 +241,7 @@ void UART_protocol(Stream &Serialport)
                     PID.Feedforward_speed = 0;
                     PID.Feedforward_current = 0;
                     PID.Position_setpoint = atoi(argument);
+                    controller.setpoint_age = SETPOINT_AGE_NONE; // it stands still (parameter 94 is for CAN)
                     controller.Controller_mode = 1;
                     if (controller.reset_pin_state == 0 && controller.sleep_pin_state == 0)
                     {
@@ -276,6 +277,7 @@ void UART_protocol(Stream &Serialport)
                     controller.Controller_mode = 4;
 
                     PID.Position_setpoint = atoi(argument);
+                    controller.setpoint_age = SETPOINT_AGE_NONE; // it stands still (parameter 94 is for CAN)
                 }
                 Serialport.print("PD ");
                 Serialport.println(controller.Position_Ticks);
@@ -825,6 +827,7 @@ void UART_protocol(Stream &Serialport)
                 controller.Vbus_error = 0;
                 controller.Driver_error = 0;
                 controller.Velocity_error = 0;
+                controller.Current_error = 0;
                 controller.Error = 0;
                 controller.ESTOP_error = 0;
                 controller.Watchdog_error = 0;
@@ -1386,18 +1389,7 @@ void UART_protocol(Stream &Serialport)
             // Calibrate gripper
             else if (strcmp(command, "Gripcal") == 0)
             {
-                Gripper.cal_restart = 1; // from its first step, also after a run that was cut short
-                PID.V_errSum = 0;
-                PID.Id_errSum = 0;
-                PID.Iq_errSum = 0;
-                if (controller.reset_pin_state == 0 && controller.sleep_pin_state == 0)
-                {
-                    digitalWriteFast(SLEEP, HIGH);
-                    digitalWriteFast(RESET, HIGH);
-                    controller.reset_pin_state = 1;
-                    controller.sleep_pin_state = 1;
-                }
-                controller.Controller_mode = 7;
+                Gripper_calibration_begin(); // from its first step; "not calibrated" until it ends well (111)
 
                 Serialport.println("Gripper calibration! ");
             }
@@ -1924,6 +1916,8 @@ void Uart_features_print(Stream &Serialport)
         Serialport.print((f & FEAT_COGGING_TABLE) ? "on (table)" : "on (harmonics)");
     else
         Serialport.print((f & FEAT_COGGING_SET) ? "identified, off" : "not identified");
+    if (f & FEAT_COGGING_PD_TORQUE)
+        Serialport.print(", also PD and torque");
     Serialport.println((f & FEAT_COGGING_SAVED) ? ", saved" : "");
     Param_get(PARAM_ZERO_TRIM1, &v);
     Param_get(PARAM_ZERO_TRIM2, &w);
@@ -1967,6 +1961,24 @@ void Uart_features_print(Stream &Serialport)
     {
         Serialport.print(w);
         Serialport.println(" ticks");
+    }
+    else
+        Serialport.println("off");
+    Param_get(PARAM_SETPOINT_FORWARD_MS, &v);
+    Param_get(PARAM_OVERCURRENT_MA, &w);
+    Serialport.print("  setpoint runs on: ");
+    if (v)
+    {
+        Serialport.print(v);
+        Serialport.print(" ms");
+    }
+    else
+        Serialport.print("off");
+    Serialport.print("; current error above: ");
+    if (w)
+    {
+        Serialport.print(w);
+        Serialport.println(" mA");
     }
     else
         Serialport.println("off");

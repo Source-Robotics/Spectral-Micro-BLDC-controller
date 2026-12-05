@@ -25,7 +25,7 @@
 // firmware loaded (not a stale value from EEPROM). Should match the GitHub release tag (Vxxx).
 // From 109 the STEPFOC and the Spectral Micro share their version numbers (owner, 2026-11-08): the Spectral goes
 // from 107 straight to 109, and both release together from then on.
-#define FIRMWARE_VERSION 110
+#define FIRMWARE_VERSION 111
 
 #define MAX_DRIVE_CURRENT 2800 // 2500 mA
 
@@ -340,7 +340,7 @@ CAN BUS CONSTANTS
 #define SIGNAL_VELOCITY 4           // filtered velocity, ticks/s (saturates at +-32767)
 #define SIGNAL_VELOCITY_16 5        // filtered velocity / 16, ticks/s
 #define SIGNAL_POSITION 6           // position, ticks, low 16 bits (wraps; unwrap on the host)
-#define SIGNAL_POSITION_ERROR 7     // position setpoint - position, ticks
+#define SIGNAL_POSITION_ERROR 7     // position setpoint - position, ticks (with the part it ran on by, parameter 94)
 #define SIGNAL_ELECTRICAL_ANGLE 8   // (encoder * pole pairs) mod 16384, the anti-cogging angle (no theta offset)
 #define SIGNAL_ENCODER 9            // encoder, 0-16383 per motor turn
 #define SIGNAL_VBUS 10              // Vbus, 10 mV
@@ -410,7 +410,8 @@ CAN BUS CONSTANTS
 #define PARAM_HIST_X 34             // writing HIST_X_ELECTRICAL or HIST_X_ENCODER clears and starts; HIST_X_OFF stops
 #define PARAM_HIST_Y 35             // the signal averaged per bin (SIGNAL_*); set it before PARAM_HIST_X
 #define PARAM_HIST_SAMPLES 36       // R samples summed since the start; stops by itself when a bin holds 65535
-#define PARAM_COGGING_MODE 37       // anti-cogging: 0 off, 1 harmonics, 2 table (velocity and position modes)
+#define PARAM_COGGING_MODE 37       // anti-cogging: 0 off, 1 harmonics, 2 table (velocity and position modes; PD and
+                                    // torque modes too with parameter 95)
 #define PARAM_COGGING_SCALE 38      // percent of the stored anti-cogging applied, 0-200
 #define PARAM_SENSE1_OFFSET_OFF 40  // R current-sense zero 1 measured with the bridge off, counts from 2048
 #define PARAM_SENSE2_OFFSET_OFF 41  // R current-sense zero 2 measured with the bridge off
@@ -489,11 +490,14 @@ CAN BUS CONSTANTS
 #define FEAT_INPUT_FILTER (1u << 14)
 #define FEAT_DEADBAND (1u << 15)
 #define FEAT_AFTER_CAL_SHIFT 16         // bits 16-17: parameter 56
+#define FEAT_SETPOINT_FORWARD (1u << 18) // the setpoint runs on between commands (parameter 94 not 0; firmware 111)
+#define FEAT_COGGING_PD_TORQUE (1u << 19) // the anti-cogging also in PD and torque modes (parameter 95)
 #define FEAT_RUN_CALIBRATION (1u << 20) // a calibration is running
 #define FEAT_RUN_ENCODER (1u << 21)     // the encoder table is being measured
 #define FEAT_RUN_COGGING (1u << 22)     // the anti-cogging is being identified
 #define FEAT_RUN_PENDING (1u << 23)     // the runs after a calibration are about to start
 #define FEAT_RUN_SOUND (1u << 24)       // sound is playing
+#define FEAT_OVERCURRENT (1u << 25)     // the current error is armed (parameter 96 not 0; firmware 111)
 // Sound (batch 22, sound.h)
 #define PARAM_SOUND_STATE 80        // R bits 0-7 queued events, 8-18 buffered samples, 24 tones, 25 queue, 26 samples,
                                     // 27 the samples ran dry
@@ -514,7 +518,22 @@ CAN BUS CONSTANTS
 #define PARAM_RSTINT 90             // RW 0/1: zero the velocity and current integrators on every setpoint command (#Rstint); saved by #Save
 #define PARAM_THERMISTOR 91         // RW 0/1: the thermistor measurement (#Term); saved by #Save
 #define PARAM_GRIPPER_MODE 92       // RW 0/1: gripper mode (#Gripper), in force at once; written only while idle; saved by #Save
-#define PARAM_GRIPPER_STROKE 93     // R the gripper's stroke between positions 0 and 255, ticks; 0 = not calibrated since power-up
+#define PARAM_GRIPPER_STROKE 93     // R the gripper's stroke between positions 0 and 255, ticks; 0 = not calibrated since
+                                    // power-up, and (from 111) while a calibration runs
+// Firmware 111. Each is off (0) until set, and the drive then behaves as 110 did. 94 and 96 live in RAM, as 74 and 75;
+// 95 is saved with the anti-cogging set, as 37 and 38.
+#define PARAM_SETPOINT_FORWARD_MS 94 // position and PD modes: between two setpoint commands the position setpoint runs
+                                    // on at the command's speed (the speed feedforward, in PD mode the speed setpoint)
+                                    // for this long at most, ms; 0 = it stands still until the next command. About
+                                    // 1.5 x the host's period: 6 for a host that sends at 250 Hz
+#define SETPOINT_FORWARD_MAX_MS 100
+#define SETPOINT_AGE_NONE 0xFFFF    // setpoint_age: this setpoint does not run on (a UART one, or none yet)
+#define PARAM_COGGING_PD_TORQUE 95  // 1: the anti-cogging current also in PD and torque modes; 0: velocity and position
+                                    // modes only. Never in a calibration, the encoder table or the watchdog's descend
+#define PARAM_OVERCURRENT_MA 96     // the current error: the measured current (the length of the d-q vector), mA, that
+                                    // stops the drive when it lasts OVERCURRENT_CONFIRM_LOOPS; 0 = no check
+#define OVERCURRENT_MAX_MA 3200     // the current sense reads to 3300 mA a phase: above it nothing would trip
+#define OVERCURRENT_CONFIRM_LOOPS (LOOP_FREQ / 400) // 2.5 ms above the threshold (counted up above it, down below it)
 #ifndef BUILD_COMMIT                // set by build_id.py
 #define BUILD_COMMIT 0u
 #define BUILD_TIME 0u

@@ -62,9 +62,6 @@ static inline void Sense_sample_wait()
 SPISettings MT6816_settings(16000000, MSBFIRST, SPI_MODE3);
 
 /// @todo phase order working in any orientation
-/// @todo feedforwards for cascade control and PD control
-/// @todo cogging compensation
-/// @todo encoder non linearity compensation
 
 /// @brief  Collect all sensor data
 void Collect_data()
@@ -598,15 +595,12 @@ void IT_callback(void)
     controller.Error = 1;
   }
 
-  /*
-  /// Current error; our midpoint is at 0V or 2048 ADC ticks. 0 ADC ticks is -3.5A and 4095 is 3.5A. Our driver can provide around 2.8A
-  /// If we go near +- 3.5A report error!
-  if (controller.Sense1_Raw > 4090 || controller.Sense1_Raw < 10 || controller.Sense2_Raw > 4090 || controller.Sense2_Raw < 10)
+  /// Current error (parameter 96; the check itself follows the other errors below). It replaces a check of
+  /// the raw readings against the ends of the ADC range that was never switched on.
+  if (controller.Current_error == 1)
   {
-    controller.Current_error = 1;
     controller.Error = 1;
   }
-  */
 
   /// Not calibrated
   if (controller.Calibrated == 0)
@@ -624,6 +618,38 @@ void IT_callback(void)
   if (controller.Watchdog_error == 1)
   {
     controller.Error = 1;
+  }
+
+  // The current error (parameter 96, firmware 111; 0 = off, as before): the measured current, the length of the d-q
+  // vector, stays above the threshold. The current loop is what keeps the current at its limit; with a voltage
+  // limit well above R x that limit nothing else does, so a loop that has gone wrong (unstable gains, a stage that
+  // no longer follows) is stopped here. Counted up above the threshold and down below it, so a current that swings
+  // trips it too. Only while the drive drives the motor: braking a turning motor in idle also makes current.
+  // After this loop's other errors, as in the STEPFOC: a loop that already has one starts the count again.
+  {
+    static uint16_t over_loops = 0;
+    const float limit2 = controller.overcurrent_mA2;
+    if (limit2 > 0.0f && controller.Error == 0 && controller.Controller_mode != 0)
+    {
+      if (FOC.Id * FOC.Id + FOC.Iq * FOC.Iq > limit2)
+      {
+        over_loops++;
+        if (over_loops >= OVERCURRENT_CONFIRM_LOOPS)
+        {
+          controller.Current_error = 1;
+          controller.Error = 1; // this loop already goes the error way
+          over_loops = 0;
+        }
+      }
+      else if (over_loops > 0)
+      {
+        over_loops--;
+      }
+    }
+    else
+    {
+      over_loops = 0;
+    }
   }
 
   /// The switching zero only runs in idle with nothing wrong; anything else first leaves the bridge-off zero in use.
@@ -688,7 +714,8 @@ void IT_callback(void)
       Velocity_mode();
       break;
     case 3:
-      Torque_mode();
+      // with the anti-cogging current if parameter 95 says so; every other caller of Torque_mode() gets none
+      Torque_mode((float)Cogging_ff_pd_torque_mA());
       break;
     case 4:
       PD_mode();
@@ -2278,15 +2305,15 @@ static int position_hold_deadzone = 0;
 /// stored it as the drive's.
 static float current_limit_override = -1.0f;
 
-/// @todo feedforwards
 /// @brief FOC cascaded position mode
-/// @todo add cogging comp
 void Position_mode()
 {
   /* Positon PIDS*/
   float position_error = PID.Position_setpoint - controller.Position_Ticks;
   float speed_ff = PID.Feedforward_speed;
-  Input_filter(PID.Position_setpoint, PID.Feedforward_speed, &position_error, &speed_ff); // parameter 74 (batch 18)
+  const float forward = Setpoint_forward(PID.Feedforward_speed); // parameter 94 (firmware 111)
+  position_error += forward;
+  Input_filter(PID.Position_setpoint, forward, PID.Feedforward_speed, &position_error, &speed_ff); // parameter 74 (batch 18)
   if (position_hold_deadzone > 0 && position_error <= (float)position_hold_deadzone &&
       position_error >= -(float)position_hold_deadzone)
     position_error = 0.0f;
@@ -2349,9 +2376,7 @@ void Position_mode()
   Phase_order();
 }
 
-/// @todo feedforwards
 /// @brief  FOC cascade velocity mode
-/// @todo add cogging comp
 void Velocity_mode()
 {
 
@@ -2408,15 +2433,17 @@ void Velocity_mode()
   Phase_order();
 }
 
-/// @todo feedforwards
 /// @brief  FOC cascade torque/current mode
-void Torque_mode()
+/// @param iq_extra mA added to the setpoint for this loop, inside the current limit: the anti-cogging current when
+/// the control loop runs torque mode itself (parameter 95). The calibrations, the encoder table and the watchdog's
+/// descend call this with nothing to add.
+void Torque_mode(float iq_extra)
 {
 
   /* Clamp Iq to current limit for the control math only; PID.Iq_setpoint keeps the
      user's actual commanded value (e.g. reading back "#Iq" reflects what was asked
      for, not a value silently overwritten by this clamp). */
-  float Iq_setpoint_clamped = PID.Iq_setpoint;
+  float Iq_setpoint_clamped = PID.Iq_setpoint + iq_extra;
   if (Iq_setpoint_clamped > PID.Iq_current_limit)
     Iq_setpoint_clamped = PID.Iq_current_limit;
   else if (Iq_setpoint_clamped < -PID.Iq_current_limit)
@@ -2487,16 +2514,17 @@ void Voltage_Torque_mode()
   Phase_order();
 }
 
-/// @todo feedforwards
 /// @brief Impedance PD controller
-/// @todo add cogging comp
 void PD_mode()
 {
   // PID.Iq_setpoint = PID.KP *() + PID.KD*() + current_feedforward + cogging_comp
   float position_error = PID.Position_setpoint - controller.Position_Ticks;
   float speed_setpoint = PID.Velocity_setpoint;
-  Input_filter(PID.Position_setpoint, PID.Velocity_setpoint, &position_error, &speed_setpoint); // parameter 74 (batch 18)
-  PID.Iq_setpoint = PID.KP * position_error + PID.KD * (speed_setpoint - controller.Velocity_Filter) + PID.Feedforward_current;
+  const float forward = Setpoint_forward(PID.Velocity_setpoint); // parameter 94 (firmware 111)
+  position_error += forward;
+  Input_filter(PID.Position_setpoint, forward, PID.Velocity_setpoint, &position_error, &speed_setpoint); // parameter 74 (batch 18)
+  PID.Iq_setpoint = PID.KP * position_error + PID.KD * (speed_setpoint - controller.Velocity_Filter) + PID.Feedforward_current +
+                    (float)Cogging_ff_pd_torque_mA(); // the anti-cogging if parameter 95 says so (firmware 111)
   // PID.Iq_setpoint = PID.KP * (0 - controller.Position_Ticks) + PID.KD * (0 - controller.Velocity_Filter);
 
   /* Clamp Iq to current limit*/
@@ -2993,11 +3021,47 @@ void Gripper_mode()
   current_limit_override = -1.0f;
 }
 
+/// What Gripper.calibrated was before the run under way (Gripper_calibration_begin).
+static bool gripper_calibrated_before = false;
+
+/// @brief Start a gripper calibration (CAN 62, #Gripcal), from its first step. From firmware 111 the gripper reads
+/// "not calibrated" from here until the run ends well. Until 110 the bit kept the last run's 1 to the end of the new
+/// one, so a host that waited for "calibrated" after a second calibration went on while the jaws still moved.
+/// In_calibration is set here, not by the first loop of the run, so a run that never gets its first loop (an error
+/// comes in between) is still taken back by Gripper_calibration_abort().
+void Gripper_calibration_begin()
+{
+  const uint32_t irq = __get_PRIMASK();
+  __disable_irq();
+  if (controller.Error == 0) // with an error no run starts (the control loop goes idle): the bit stays as it is
+  {
+    if (!Gripper.In_calibration) // a second command during a run restarts it; "before" stays what it was
+      gripper_calibrated_before = Gripper.calibrated;
+    Gripper.calibrated = 0;
+    Gripper.In_calibration = 1;
+  }
+  Gripper.cal_restart = 1; // from its first step, also after a run that was cut short
+  PID.V_errSum = 0;
+  PID.Id_errSum = 0;
+  PID.Iq_errSum = 0;
+  if (controller.reset_pin_state == 0 && controller.sleep_pin_state == 0)
+  {
+    digitalWriteFast(SLEEP, HIGH);
+    digitalWriteFast(RESET, HIGH);
+    controller.reset_pin_state = 1;
+    controller.sleep_pin_state = 1;
+  }
+  controller.Controller_mode = 7;
+  __set_PRIMASK(irq);
+}
+
 /// @brief A gripper calibration that did not finish (idle, E-stop or an error came first). The ends of the last
-/// calibration stay. The drive's current limit needs nothing: the calibration pushes with its own.
+/// calibration stay, and so the gripper is calibrated again if it was before this run (firmware 111, which reads
+/// "not calibrated" during a run). The drive's current limit needs nothing: the calibration pushes with its own.
 void Gripper_calibration_abort()
 {
   current_limit_override = -1.0f;
+  Gripper.calibrated = gripper_calibrated_before;
   Gripper.In_calibration = 0;
 }
 
@@ -3335,6 +3399,35 @@ float Vel_int_setpoint(float position_error, float speed_ff)
   return v;
 }
 
+/// ---- The setpoint runs on between two commands (parameter 94, firmware 111), off by default ----
+
+/// @brief How far the position setpoint has run on since the last setpoint command, ticks: that command's speed x
+/// the time since it came, for parameter 94's time at most; after that the setpoint stands where it got to. A host
+/// sends a position every few ms (4 ms at 250 Hz, 20 control loops) and the drive held it in between: at speed the
+/// setpoint moved in steps, and the loops answered every step with a current pulse at the host's rate. The drive
+/// needs no knowledge of that rate: it only counts the loops since the command. Position mode (speed = the
+/// feedforward) and PD mode (speed = the setpoint), and only when the control loop runs them as such: the gripper,
+/// the indexing and the watchdog's hold run the position loop on positions of their own. Only for a CAN command,
+/// which carries the position and its speed together; a UART setpoint stands still. The speed the loops use is
+/// not touched. 0 when off or not in those modes.
+float Setpoint_forward(float speed)
+{
+  const int mode = controller.Controller_mode;
+  const uint16_t cap = controller.setpoint_forward_loops;
+  if (cap == 0 || (mode != 1 && mode != 4))
+    return 0.0f;
+  uint16_t age = controller.setpoint_age; // 0 in the first loop after a command: the position as sent
+  if (age == SETPOINT_AGE_NONE)
+    return 0.0f; // a UART setpoint: its speed is not part of the same command, so it stands still as before
+  if (age > cap)
+    age = cap; // parameter 94 was made shorter meanwhile
+  if (age < cap)
+    controller.setpoint_age = age + 1;
+  const float forward = speed * ((float)age * (float)LOOP_TIME);
+  controller.setpoint_forward_last = (int32_t)forward; // for the capture's position error (scope.cpp)
+  return forward;
+}
+
 static int64_t if_pos_q = 0;     // the filtered position, 1/65536 tick (float would lose the small steps far out)
 static float if_vel = 0.0f;      // the filtered speed, ticks/s
 static float if_kp = 0.0f;       // w^2
@@ -3353,7 +3446,9 @@ void Input_filter_reset()
 /// damped second-order filter from the host's position and speed setpoints to the loops, so the staircase a 50-250 Hz
 /// host sends becomes a smooth path. Position mode (speed = the feedforward) and PD mode (speed = the setpoint) only.
 /// When it runs, it replaces the position error and the speed the mode uses; otherwise it leaves them as they are.
-void Input_filter(int32_t pos_in, float vel_in, float *position_error, float *speed)
+/// pos_forward is how far the setpoint has run on since the command (parameter 94, 0 when off): the filter follows
+/// the position with it, and the error it is handed already holds it.
+void Input_filter(int32_t pos_in, float pos_forward, float vel_in, float *position_error, float *speed)
 {
   const int mode = controller.Controller_mode;
   if (controller.input_filter_hz == 0 || (mode != 1 && mode != 4))
@@ -3374,7 +3469,7 @@ void Input_filter(int32_t pos_in, float vel_in, float *position_error, float *sp
     if_vel = (float)controller.Velocity_Filter;
     if_ready = 1;
   }
-  const float dp = (float)((int64_t)pos_in * 65536 - if_pos_q) * (1.0f / 65536.0f);
+  const float dp = (float)((int64_t)pos_in * 65536 - if_pos_q) * (1.0f / 65536.0f) + pos_forward;
   const float accel = if_kp * dp + if_ki * (vel_in - if_vel);
   if_vel += accel * (float)LOOP_TIME;
   if_pos_q += (int64_t)(if_vel * ((float)LOOP_TIME * 65536.0f));

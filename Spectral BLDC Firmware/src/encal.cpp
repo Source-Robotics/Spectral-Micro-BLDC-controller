@@ -569,6 +569,8 @@ uint32_t Encal_feature_bits()
     f |= FEAT_COGGING_TABLE;
   if (Cogging_is_saved())
     f |= FEAT_COGGING_SAVED;
+  if (cogging.flags & COGGING_FLAG_PD_TORQUE)
+    f |= FEAT_COGGING_PD_TORQUE;
   if (encoder.zero_trim[0] != 0 || encoder.zero_trim[1] != 0)
     f |= FEAT_ZERO_TRIM;
   f |= (uint32_t)(encoder.after_cal & 3u) << FEAT_AFTER_CAL_SHIFT;

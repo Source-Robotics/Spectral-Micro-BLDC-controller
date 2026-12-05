@@ -160,6 +160,7 @@ void CAN_protocol(Stream &Serialport)
                     PID.Position_setpoint = position_setpoint;
                     PID.Feedforward_speed = feedforward_speed;
                     PID.Feedforward_current = feedforward_current;
+                    controller.setpoint_age = 0; // the setpoint runs on from this command (parameter 94)
 
                     if (PID.Reset_integral_accumulator == 1)
                     {
@@ -302,6 +303,7 @@ void CAN_protocol(Stream &Serialport)
                     PID.Position_setpoint = three_bytes_to_int(temp_buffer);
                     PID.Velocity_setpoint = three_bytes_to_int(temp_buffer1);
                     PID.Feedforward_current = two_bytes_to_int(temp_buffer2);
+                    controller.setpoint_age = 0; // the setpoint runs on from this command (parameter 94)
 
                     if (PID.Reset_integral_accumulator == 1)
                     {
@@ -390,7 +392,18 @@ void CAN_protocol(Stream &Serialport)
                         }
                     }
 
-                    controller.Controller_mode = 6;
+                    {
+                        // This command ends a gripper calibration that is under way. Its "not calibrated" is taken
+                        // back here and not one control loop later, so the answer below already says what the
+                        // gripper is (111). With the mode in one critical section: a run that ends well in between
+                        // must keep its own result.
+                        const uint32_t irq_grip = __get_PRIMASK();
+                        __disable_irq();
+                        controller.Controller_mode = 6;
+                        if (Gripper.In_calibration)
+                            Gripper_calibration_abort();
+                        __set_PRIMASK(irq_grip);
+                    }
                     controller.watchdog_reset = 1;
                     controller.Wrong_DL = 0;
 
@@ -633,6 +646,7 @@ void CAN_protocol(Stream &Serialport)
                 controller.Vbus_error = 0;
                 controller.Driver_error = 0;
                 controller.Velocity_error = 0;
+                controller.Current_error = 0;
                 controller.Error = 0;
                 controller.ESTOP_error = 0;
                 controller.Watchdog_error = 0;
@@ -824,17 +838,7 @@ void CAN_protocol(Stream &Serialport)
             }
 
             case IN_GRIPPER_CALIB:{
-                Gripper.cal_restart = 1; // from its first step, also after a run that was cut short
-                PID.V_errSum = 0;
-                PID.Id_errSum = 0;
-                PID.Iq_errSum = 0;
-                if(controller.reset_pin_state == 0 && controller.sleep_pin_state == 0){
-                    digitalWriteFast(SLEEP, HIGH);
-                    digitalWriteFast(RESET, HIGH);
-                    controller.reset_pin_state = 1;
-                    controller.sleep_pin_state = 1;
-                }
-                controller.Controller_mode = 7;
+                Gripper_calibration_begin(); // from its first step; "not calibrated" until it ends well (111)
 
                 #if (DEBUG_COMS > 0)
                 Serialport.print("Received calibrate gripper ");
@@ -1290,6 +1294,10 @@ bool Param_get(uint8_t param, int32_t *value)
             bits |= FEAT_INPUT_FILTER;
         if (controller.vel_int_deadband != 0)
             bits |= FEAT_DEADBAND;
+        if (controller.setpoint_forward_loops != 0)
+            bits |= FEAT_SETPOINT_FORWARD;
+        if (controller.overcurrent_mA != 0)
+            bits |= FEAT_OVERCURRENT;
         if (Sound_active())
             bits |= FEAT_RUN_SOUND;
         if (controller.Calibration == 1)
@@ -1302,6 +1310,12 @@ bool Param_get(uint8_t param, int32_t *value)
         return true;
     case PARAM_VEL_INT_DEADBAND:
         *value = controller.vel_int_deadband;
+        return true;
+    case PARAM_SETPOINT_FORWARD_MS:
+        *value = controller.setpoint_forward_ms;
+        return true;
+    case PARAM_OVERCURRENT_MA:
+        *value = controller.overcurrent_mA;
         return true;
     case PARAM_FAST_TRIG:
         *value = controller.fast_trig;
@@ -1369,6 +1383,18 @@ bool Param_set(uint8_t param, int32_t value)
         if (value < 0 || value > VEL_INT_DEADBAND_MAX)
             return false;
         controller.vel_int_deadband = (uint16_t)value;
+        return true;
+    case PARAM_SETPOINT_FORWARD_MS:
+        if (value < 0 || value > SETPOINT_FORWARD_MAX_MS)
+            return false;
+        controller.setpoint_forward_ms = (uint8_t)value;
+        controller.setpoint_forward_loops = (uint16_t)((uint32_t)value * LOOP_FREQ / 1000);
+        return true;
+    case PARAM_OVERCURRENT_MA:
+        if (value < 0 || value > OVERCURRENT_MAX_MA)
+            return false;
+        controller.overcurrent_mA = (uint16_t)value;
+        controller.overcurrent_mA2 = (float)value * (float)value;
         return true;
     // The gains and limits by parameter too (batch 24): the same fields their own commands set (IN_KPP, IN_KPV_KIV,
     // IN_KIIQ_KPIQ, IN_KP_KD, IN_LIMITS, IN_VLIM, IN_SETTINGS, HEARTBEAT_SETUP, IN_KT); floats as their bit pattern

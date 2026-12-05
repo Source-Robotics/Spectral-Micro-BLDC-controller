@@ -70,7 +70,8 @@ static int16_t Scope_signal(uint8_t source)
   case SIGNAL_POSITION:
     return (int16_t)(uint16_t)(controller.Position_Ticks & 0xFFFF);
   case SIGNAL_POSITION_ERROR:
-    return Sat16(PID.Position_setpoint - controller.Position_Ticks);
+    // with the part the setpoint ran on by (parameter 94): the error the loop worked on, not the command's staircase
+    return Sat16(PID.Position_setpoint - controller.Position_Ticks + controller.setpoint_forward_last);
   case SIGNAL_ELECTRICAL_ANGLE:
     return (int16_t)Cogging_angle();
   case SIGNAL_ENCODER:
@@ -86,7 +87,8 @@ static int16_t Scope_signal(uint8_t source)
   case SIGNAL_COGGING_FF:
     return cogging_ff_last;
   case SIGNAL_IQ_SETPOINT_LOOP:
-    return Sat16((int32_t)PID.Iq_setpoint - cogging_ff_last);
+    // torque mode adds the anti-cogging (parameter 95) beside the setpoint, which stays the host's own
+    return Sat16((int32_t)PID.Iq_setpoint - (controller.Controller_mode == 3 ? 0 : cogging_ff_last));
   case SIGNAL_UQ:
     return Sat16(PID.Uq_setpoint);
   case SIGNAL_UD:
@@ -172,6 +174,7 @@ void Scope_tick()
     }
   }
   cogging_ff_last = 0; // the next loop sets it again if it applies the feedforward
+  controller.setpoint_forward_last = 0; // and so for the setpoint that runs on (parameter 94)
 }
 
 /// @brief Start (mode 1-4) or stop (0) a capture. Stopping keeps what was recorded.
@@ -413,6 +416,9 @@ bool Scope_param_get(uint8_t param, int32_t *value)
   case PARAM_COGGING_SCALE:
     *value = cogging.scale;
     return true;
+  case PARAM_COGGING_PD_TORQUE:
+    *value = (cogging.flags & COGGING_FLAG_PD_TORQUE) ? 1 : 0;
+    return true;
   case PARAM_CAPTURE_LENGTH:
     *value = SCOPE_LEN;
     return true;
@@ -476,6 +482,11 @@ bool Scope_param_set(uint8_t param, int32_t value)
     return true;
   case PARAM_COGGING_SCALE:
     cogging.scale = (value < 0) ? 0 : (value > COGGING_SCALE_MAX ? COGGING_SCALE_MAX : (uint8_t)value);
+    return true;
+  case PARAM_COGGING_PD_TORQUE:
+    if (value != 0 && value != 1)
+      return false;
+    cogging.flags = value ? COGGING_FLAG_PD_TORQUE : 0;
     return true;
   case PARAM_COGCAL:
     if (value == 0)

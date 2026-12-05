@@ -1,6 +1,7 @@
 /// @file cogging.h
 /// @brief Anti-cogging (2026-11): a feedforward current, a function of the electrical angle, added to the current
-/// setpoint of the velocity and position loops. Two forms, to compare on the bench:
+/// setpoint of the velocity and position loops, and from firmware 111 of PD and torque modes when parameter 95 says
+/// so. Two forms, to compare on the bench:
 ///   mode 1, harmonics: up to 8 terms a*cos(h*angle) + b*sin(h*angle), h 1-32, a and b in mA
 ///   mode 2, table: 256 values in mA over one electrical turn, linear interpolation between them
 /// The angle is the electrical angle from the encoder alone, (Position_Raw * pole_pairs) mod 16384, without the
@@ -20,6 +21,7 @@
 #define COGGING_MODE_HARMONICS 1
 #define COGGING_MODE_TABLE 2
 #define COGGING_SCALE_MAX 200    // percent
+#define COGGING_FLAG_PD_TORQUE 0x01 // flags: the current also in PD and torque modes (parameter 95, firmware 111)
 
 /// The layout of EEPROM block 3 (constants.h COGGING_BLOCK_EEPROM): never reorder, add at the end with a new version.
 typedef struct
@@ -27,7 +29,7 @@ typedef struct
     uint8_t version;                     // COGGING_BLOCK_VERSION
     uint8_t mode;                        // COGGING_MODE_*
     uint8_t scale;                       // percent of the stored values applied, 0-200 (100 = as stored)
-    uint8_t reserved;
+    uint8_t flags;                       // COGGING_FLAG_*; "reserved" and always 0 before firmware 111
     uint8_t harmonic[COGGING_HARMONICS]; // 0 = slot unused
     int16_t a[COGGING_HARMONICS];        // mA, cosine term
     int16_t b[COGGING_HARMONICS];        // mA, sine term
@@ -40,6 +42,7 @@ extern volatile int16_t cogging_ff_last; // the feedforward of the current loop,
 uint32_t Cogging_angle();
 int32_t Cogging_sin_q15(uint32_t angle);
 int32_t Cogging_ff_mA();
+int32_t Cogging_ff_pd_torque_mA(); // the same for PD and torque modes: 0 unless parameter 95 is 1
 void Cogging_defaults();
 void Cogging_sanitize();
 bool Cogging_has_set(uint8_t mode); // the set holds something for this mode (batch 18)
