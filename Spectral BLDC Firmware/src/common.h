@@ -57,6 +57,7 @@ typedef struct
     volatile float Position_RAD;                    // Raw position but in radians
     volatile float Electric_Angle;                  // Electrical angle - depends on number of pole pairs
     volatile float theta_offset = 0.0f; // will be determined at calibration
+    float theta_offset_saved = 0.0f;    // the one in EEPROM: how far parameter 61 may move it is counted from here
 
     volatile int ROTATIONS;                         // Number of full rotations that motor did
     volatile int Velocity_Filter;                   // Filtered velocity of the motor

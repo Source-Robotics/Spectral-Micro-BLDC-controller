@@ -226,6 +226,7 @@ static void Load_calibration_from_eeprom()
   controller.KV = readFloat(KV_EEPROM);
   controller.flux_linkage = readFloat(FLUX_LINKAGE_EEPROM);
   controller.theta_offset = readFloat(THETA_OFFSET);
+  controller.theta_offset_saved = controller.theta_offset;
   PID.Kp_iq = readFloat(KPIQ_EEPROM);
   PID.Ki_iq = readFloat(KIIQ_EEPROM);
   PID.Kp_id = readFloat(KPID_EEPROM);
@@ -611,7 +612,8 @@ void Write_config()
 
   writeInt(TEMPERATURE_ERROR,controller.Max_temperature);
   writeInt(VOLTAGE_ERROR,controller.Max_Vbus);
-  writeFloat(THETA_OFFSET, controller.theta_offset);
+  controller.theta_offset_saved = controller.theta_offset;
+  writeFloat(THETA_OFFSET, controller.theta_offset_saved);
   writeInt(VOLTAGE_LIMIT,PID.Voltage_limit);
   writeInt(COMMUTATION_DIR_EEPROM, (controller.commutation_dir < 0) ? 2 : 1);
 

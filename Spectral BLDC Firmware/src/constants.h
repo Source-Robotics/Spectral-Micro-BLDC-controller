@@ -453,7 +453,10 @@ CAN BUS CONSTANTS
 // 1st harmonic and identifies again; 5 also saves. The trims are added to the zeros measured at every start.
 #define PARAM_ZERO_TRIM1 59         // the trim of current-sense zero 1, counts (saved with the encoder block)
 #define PARAM_ZERO_TRIM2 60         // the trim of zero 2
-#define PARAM_THETA_OFFSET 61       // R the electrical offset, 0.1 deg electrical
+#define PARAM_THETA_OFFSET 61       // the electrical offset, 0.1 deg electrical; written over CAN since firmware 111 (RAM,
+                                    // -3600 to 3600, reads back 0 to 3600). Refused during a calibration, and more
+                                    // than THETA_OFFSET_MAX_MOVE from the saved offset or from the one in use
+#define THETA_OFFSET_MAX_MOVE 300   // 0.1 deg electrical: near 180 deg the torque turns against the command (runaway)
 #define PARAM_TRIM_H1_BEFORE 62     // R the 1st harmonic before the last trim, 0.1 mA
 #define PARAM_TRIM_H1_AFTER 63      // R and after it, 0.1 mA
 #define PARAM_COMM_DELAY_US 64      // commutation delay compensation, us (0 = off, RAM; batch 12)

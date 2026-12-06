@@ -492,6 +492,16 @@ bool Encal_param_get(uint8_t param, int32_t *value)
   }
 }
 
+/// How far apart an electrical angle in 0.1 deg and one in radians are, the short way round: 0 to 1800 (0.1 deg).
+static int32_t en_angle_apart(int32_t a_x10, float b)
+{
+  const int32_t b_x10 = (int32_t)(b * 572.957795f + 0.5f) % 3600;
+  int32_t d = (a_x10 - b_x10) % 3600;
+  if (d < 0)
+    d = -d;
+  return d > 1800 ? 3600 - d : d;
+}
+
 bool Encal_param_set(uint8_t param, int32_t value)
 {
   switch (param)
@@ -520,6 +530,21 @@ bool Encal_param_set(uint8_t param, int32_t value)
       Sense_trim_add(value - encoder.zero_trim[0], 0);
     else
       Sense_trim_add(0, value - encoder.zero_trim[1]);
+    return true;
+  case PARAM_THETA_OFFSET: // firmware 111: a host corrects the offset of a joint it cannot calibrate in place
+    if (value < -3600 || value > 3600)
+      return false;
+    // Not while a calibration, or a run that follows one, finds the offset or measures with it.
+    if (controller.Calibration == 1 || controller.Controller_mode == 9 ||
+        (Encal_feature_bits() & (FEAT_RUN_ENCODER | FEAT_RUN_COGGING | FEAT_RUN_PENDING)))
+      return false;
+    // Small steps, in idle too. From the saved offset, so that steps do not add up; from the one in use, because a
+    // calibration that was not saved can have moved it far from the saved one.
+    if (en_angle_apart(value, controller.theta_offset_saved) > THETA_OFFSET_MAX_MOVE ||
+        en_angle_apart(value, controller.theta_offset) > THETA_OFFSET_MAX_MOVE)
+      return false;
+    // One aligned word: the control interrupt sees the old one or the new one. aligned_angle stays the calibration's.
+    controller.theta_offset = (float)((value + 3600) % 3600) / 572.957795f;
     return true;
   case PARAM_AFTER_CAL:
     if (value < AFTER_CAL_NOTHING || value > AFTER_CAL_BOTH)
