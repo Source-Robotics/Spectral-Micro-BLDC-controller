@@ -651,7 +651,7 @@ bool Encal_param_set(uint8_t param, int32_t value)
       return true;
     }
     if ((value != CALIBRATE_ALL && value != CALIBRATE_ONLY) || controller.Controller_mode != 0 || cal_busy() ||
-        cal_error_latched() || controller.wrong_product)
+        cal_error_latched() || controller.wrong_product || controller.I_AM_GRIPPER)
       return false;
     Calibration_start(value == CALIBRATE_ONLY);
     return true;
@@ -664,7 +664,7 @@ bool Encal_param_set(uint8_t param, int32_t value)
         Offcheck_abort();
       return true;
     }
-    if ((value != 1 && value != 2) || cal_busy())
+    if ((value != 1 && value != 2) || cal_busy() || controller.I_AM_GRIPPER) // it would drive the jaws into the stops
       return false;
     return Offcheck_start(value == 2);
   case PARAM_AFTER_CAL:

@@ -540,8 +540,9 @@ CAN BUS CONSTANTS
 #define OVERCURRENT_MAX_MA 3200     // the current sense reads to 3300 mA a phase: above it nothing would trip
 #define OVERCURRENT_CONFIRM_LOOPS (LOOP_FREQ / 400) // 2.5 ms above the threshold (counted up above it, down below it)
 #define PARAM_CALIBRATE 97          // the whole calibration over CAN, as #Cal. THE MOTOR SPINS, the shaft must be free.
-                                    // Write CALIBRATE_ALL or CALIBRATE_ONLY: only in idle, with no calibration running
-                                    // and no error latched but "not calibrated"; 0 stops it. Read: CALIBRATE_*
+                                    // Write CALIBRATE_ALL or CALIBRATE_ONLY: only in idle, with no calibration running,
+                                    // no error latched but "not calibrated" and gripper mode off (parameter 92: an
+                                    // assembled gripper would hit its stops); 0 stops it. Read: CALIBRATE_*
 #define CALIBRATE_ALL 1001          // as #Cal: the calibration, the encoder table, the offset check, the anti-cogging,
                                     // then save. Not a small number, so that no slip of the hand spins a motor
 #define CALIBRATE_ONLY 1002         // as #Calonly: the calibration alone, not saved
@@ -564,7 +565,8 @@ CAN BUS CONSTANTS
 #define CALIBRATE_FAILED_COGGING 22 // calibrated, but the anti-cogging failed (parameter 43 says why); nothing saved
 #define CALIBRATE_FAILED_TAKEN 23   // calibrated, but a host took the drive before the rest could start; nothing saved
 #define PARAM_OFFSET_CHECK 98       // the back-EMF check of the electrical offset (offcheck.h), the shaft free. Write 1:
-                                    // only measure, 2: and correct the offset (RAM), 0: stop. Read: OFFCHECK_*
+                                    // only measure, 2: and correct the offset (RAM), 0: stop. Not in gripper mode, as 97.
+                                    // Read: OFFCHECK_*
 #define PARAM_OFFSET_FOUND 99       // R the offset error at the start of the last check, 0.1 deg electrical; + = the
                                     // drive's angle is ahead of the rotor's: parameter 61 has to go down by it
 #define PARAM_OFFSET_LEFT 100       // R the offset error measured last: what is left after the correction
