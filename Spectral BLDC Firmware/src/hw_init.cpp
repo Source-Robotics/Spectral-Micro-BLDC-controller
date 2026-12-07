@@ -53,6 +53,11 @@ void DRV_ERROR_INTERRUPT(){
 void Init_Digital_Outputs(void)
 {
 
+	// The encoder's chip select. It was never made an output: it worked through the pin's pull-up and pull-down only.
+	// Bench 2026-12-07 (STEPFOC): no reading error in 125000 readings either way (firmware 111)
+	digitalWrite(CSN, HIGH);
+	pinMode(CSN, OUTPUT);
+
 	pinMode(EN1, OUTPUT);
 	pinMode(EN2, OUTPUT);
 	pinMode(EN3, OUTPUT);
