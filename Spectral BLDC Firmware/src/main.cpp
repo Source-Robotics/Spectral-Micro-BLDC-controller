@@ -21,6 +21,7 @@
 #include "scope.h"
 #include "cogcal.h"
 #include "encal.h"
+#include "offcheck.h"
 #include "bootloader_config.h"
 #include <IWatchdog.h>
 
@@ -180,4 +181,5 @@ void loop()
   }
   Encal_run();  // the encoder table on the drive, when started (also after a calibration, parameter 56)
   Cogcal_run(); // on-drive anti-cogging identification, when started
+  Offcheck_run(); // the back-EMF check of the electrical offset, when started (in #Cal, parameter 98)
 }

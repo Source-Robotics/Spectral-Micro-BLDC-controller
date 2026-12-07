@@ -55,6 +55,7 @@ void IT_callback(void);
 void Sense_zero_calibrate();
 void Enable_drive(void);
 void Calib_report(Stream &Serialport);
+void Calibration_start(bool only); // #Cal, #Calonly, parameter 97
 void PD_mode();
 void Open_loop_speed(float speed, int voltage);
 void LED_status(uint32_t ms);

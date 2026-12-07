@@ -10,6 +10,7 @@
 #include "communication_CAN.h"
 #include "cogcal.h"
 #include "encal.h"
+#include "offcheck.h"
 
 // --- capture: a ring of SCOPE_LEN samples per channel ---
 static int16_t scope_buf[SCOPE_CHANNELS][SCOPE_LEN] __attribute__((aligned(4)));
@@ -462,7 +463,7 @@ bool Scope_param_set(uint8_t param, int32_t value)
     // The anti-cogging identification measures with the histogram: changed under it, the run would fit another
     // signal, switch the result on and save it.
     const uint8_t cc = Cogcal_state();
-    if (cc == COGCAL_FORWARD || cc == COGCAL_BACKWARD)
+    if (cc == COGCAL_FORWARD || cc == COGCAL_BACKWARD || Offcheck_running())
       return false;
     if (param == PARAM_HIST_X)
       Hist_set_x((value >= 0 && value <= HIST_X_ENCODER) ? (uint8_t)value : HIST_X_OFF);

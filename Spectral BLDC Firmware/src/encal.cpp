@@ -4,6 +4,7 @@
 #include <string.h>
 #include "encal.h"
 #include "cogcal.h"
+#include "offcheck.h"
 #include "cogging.h"
 #include "scope.h"
 #include "common.h"
@@ -18,7 +19,9 @@ volatile int32_t encal_offset_x10 = 0;
 // Main-loop state
 static volatile uint8_t en_state = ENCAL_IDLE;
 static bool en_save = false;
-static uint8_t en_chain = 0;          // 1 the anti-cogging next, 2 and save all
+static uint8_t en_chain = 0;          // 1 the anti-cogging next, 2 and save all, 3 as 2 after the offset check
+static bool en_checking = false;      // the table is in, the offset check runs; en_state still reads as turning
+static uint8_t cal_progress = CALIBRATE_NONE; // parameter 97
 static bool en_chain_failed = false;  // the encoder part of a combined run failed
 static bool en_after_cal_pending = false;
 static uint8_t en_after_what = AFTER_CAL_NOTHING; // what the pending run is
@@ -55,6 +58,15 @@ uint8_t Encal_state()
 static bool en_running()
 {
   return en_state == ENCAL_FORWARD || en_state == ENCAL_BACKWARD;
+}
+
+/// The encoder part of a run failed: what was to follow it does not.
+static void en_chain_fails(uint8_t why)
+{
+  if (en_chain)
+    en_chain_failed = true;
+  if (en_chain == 3 && controller.Calibration == 0) // not when a new #Cal is what ended it
+    cal_progress = why;
 }
 
 uint8_t Encal_chain_state(uint8_t cogcal_state)
@@ -121,8 +133,8 @@ void Encal_start(bool save, uint8_t then_cogcal)
   if (controller.Error || controller.wrong_product || controller.Calibrated == 0 || controller.pole_pairs <= 0)
   {
     en_state = ENCAL_FAILED_ERROR;
-    if (then_cogcal)
-      en_chain_failed = true;
+    en_chain = then_cogcal;
+    en_chain_fails(CALIBRATE_FAILED_ENCODER);
     return;
   }
   int32_t *s = Scope_scratch();
@@ -163,11 +175,18 @@ void Encal_abort()
   en_after_cal_pending = false; // also the runs a calibration has announced and not started yet
   if (!en_running())
     return;
+  if (en_checking)
+  {
+    Offcheck_abort(); // the table stays in use: the offset has moved with it
+    en_checking = false;
+    en_state = ENCAL_FAILED_ABORTED;
+    en_chain_fails(CALIBRATE_FAILED_STOPPED);
+    return;
+  }
   encoder.use = en_saved_use;
   en_hold();
   en_state = ENCAL_FAILED_ABORTED;
-  if (en_chain)
-    en_chain_failed = true;
+  en_chain_fails(CALIBRATE_FAILED_STOPPED);
 }
 
 void Encal_step()
@@ -313,12 +332,14 @@ void Encal_after_calibration()
   if (en_skip_after_cal)
   {
     en_skip_after_cal = false; // #Calonly
+    cal_progress = CALIBRATE_DONE_NOT_SAVED;
     return;
   }
   // #Cal always runs both, whatever parameter 56 holds (as on STEPFOC)
   en_after_what = AFTER_CAL_BOTH;
   en_after_cal_pending = true;
   en_t0 = millis();
+  cal_progress = CALIBRATE_ENCODER;
 }
 
 /// @brief The electrical offset alone was calibrated again (STEPFOC #Calangle, batch 20): the encoder table stays valid,
@@ -333,8 +354,26 @@ void Encal_after_angle_calibration()
   }
 }
 
+/// @brief A calibration (#Cal, #Calonly, parameter 97) starts.
+void Encal_calibration_begins()
+{
+  en_after_cal_pending = false; // the runs after an earlier one: not in the middle of this one
+  cal_progress = CALIBRATE_MOTOR;
+}
+
+/// @brief It failed: why (CALIBRATE_FAILED_*).
+void Encal_calibration_failed(uint8_t why)
+{
+  cal_progress = why;
+}
+
 void Encal_run()
 {
+  if (controller.Calibration != 0 || en_after_cal_pending)
+    controller.watchdog_reset = 1; // the drive is busy on its own: a CAN watchdog that tripped here failed what follows
+  if (cal_progress == CALIBRATE_COGGING && Cogcal_state() != COGCAL_FORWARD && Cogcal_state() != COGCAL_BACKWARD)
+    cal_progress = (Cogcal_state() == COGCAL_DONE || Cogcal_state() == COGCAL_DONE_NO_TRIM) ? CALIBRATE_DONE
+                                                                                           : CALIBRATE_FAILED_COGGING;
   if (en_after_cal_pending)
   {
     if (millis() - en_t0 < 500)
@@ -344,7 +383,11 @@ void Encal_run()
       // A host took the drive before the runs started. They are dropped after 3 s, not kept: they used to wait for
       // the next idle, however much later, and then turned the motor by themselves (at a Clear Error, an Idle).
       if (millis() - en_t0 > 3000)
+      {
         en_after_cal_pending = false;
+        if (en_after_what == AFTER_CAL_BOTH)
+          cal_progress = CALIBRATE_FAILED_TAKEN;
+      }
       return;
     }
     en_after_cal_pending = false;
@@ -353,12 +396,30 @@ void Encal_run()
     if (en_after_what == AFTER_CAL_COGGING)
       Cogcal_start(true, true);
     else if (en_after_what == AFTER_CAL_BOTH)
-      Encal_start(false, 2);
+      Encal_start(false, 3); // with the offset check: the shaft is free, as the calibration needs it
     return;
   }
   if (!en_running())
     return;
   controller.watchdog_reset = 1; // the drive is moving on its own: keep the CAN watchdog fed
+  if (en_checking)
+  {
+    if (Offcheck_running())
+      return;
+    en_checking = false;
+    if (Offcheck_state() == OFFCHECK_DONE)
+    {
+      en_state = ENCAL_DONE;
+      cal_progress = CALIBRATE_COGGING;
+      Cogcal_start(true, true);
+    }
+    else
+    {
+      en_state = ENCAL_FAILED_OFFSET;
+      en_chain_fails(CALIBRATE_FAILED_OFFSET);
+    }
+    return;
+  }
   if (controller.Error)
   {
     encoder.use = en_saved_use;
@@ -366,8 +427,7 @@ void Encal_run()
     en_current = 0.0f;
     PID.Id_setpoint = en_saved_id;
     en_state = ENCAL_FAILED_ERROR;
-    if (en_chain)
-      en_chain_failed = true;
+    en_chain_fails(CALIBRATE_FAILED_ENCODER);
     return;
   }
   if (controller.Controller_mode != MODE_ENCAL)
@@ -377,8 +437,7 @@ void Encal_run()
     en_current = 0.0f;
     PID.Id_setpoint = en_saved_id;
     en_state = ENCAL_FAILED_ABORTED;
-    if (en_chain)
-      en_chain_failed = true;
+    en_chain_fails(CALIBRATE_FAILED_ENCODER);
     return;
   }
   const uint8_t phase = en_phase;
@@ -394,8 +453,7 @@ void Encal_run()
       encoder.use = en_saved_use;
       en_hold();
       en_state = ENCAL_FAILED_STUCK;
-      if (en_chain)
-        en_chain_failed = true;
+      en_chain_fails(CALIBRATE_FAILED_ENCODER);
     }
     return;
   }
@@ -403,11 +461,21 @@ void Encal_run()
   if (result != ENCAL_DONE)
     encoder.use = en_saved_use;
   en_hold();
+  if (result == ENCAL_DONE && en_chain == 3)
+  {
+    // #Cal: the offset checked on the corrected encoder, then the anti-cogging. en_state goes on reading as turning,
+    // so a host that follows the encoder table waits for the check too.
+    cogging.mode = COGGING_MODE_OFF; // a set from before was found on the uncorrected encoder
+    en_state = ENCAL_BACKWARD;
+    en_checking = true;
+    cal_progress = CALIBRATE_OFFSET;
+    Offcheck_start(true); // if it cannot start, the next pass sees that it is not running
+    return;
+  }
   en_state = result;
   if (result != ENCAL_DONE)
   {
-    if (en_chain)
-      en_chain_failed = true;
+    en_chain_fails(CALIBRATE_FAILED_ENCODER);
     return;
   }
   if (en_chain)
@@ -481,6 +549,18 @@ bool Encal_param_get(uint8_t param, int32_t *value)
   case PARAM_THETA_OFFSET:
     *value = (int32_t)(controller.theta_offset * 572.957795f + 0.5f);
     return true;
+  case PARAM_CALIBRATE:
+    *value = cal_progress;
+    return true;
+  case PARAM_OFFSET_CHECK:
+    *value = Offcheck_state();
+    return true;
+  case PARAM_OFFSET_FOUND:
+    *value = offcheck_found_x10;
+    return true;
+  case PARAM_OFFSET_LEFT:
+    *value = offcheck_left_x10;
+    return true;
   case PARAM_TRIM_H1_BEFORE:
     *value = cogcal_h1_before_x10;
     return true;
@@ -500,6 +580,20 @@ static int32_t en_angle_apart(int32_t a_x10, float b)
   if (d < 0)
     d = -d;
   return d > 1800 ? 3600 - d : d;
+}
+
+/// A calibration, or a run that follows one, is on (or about to start).
+static bool cal_busy()
+{
+  return controller.Calibration != 0 || controller.Controller_mode == 9 || (Encal_feature_bits() & FEAT_RUN_ANY);
+}
+
+/// An error is latched, other than "not calibrated".
+static bool cal_error_latched()
+{
+  return controller.ESTOP_error || controller.Watchdog_error || controller.Vbus_error || controller.encoder_error ||
+         controller.temperature_error || controller.Velocity_error || controller.Driver_error ||
+         controller.Current_error || Gripper.estop_error;
 }
 
 bool Encal_param_set(uint8_t param, int32_t value)
@@ -535,8 +629,7 @@ bool Encal_param_set(uint8_t param, int32_t value)
     if (value < -3600 || value > 3600)
       return false;
     // Not while a calibration, or a run that follows one, finds the offset or measures with it.
-    if (controller.Calibration == 1 || controller.Controller_mode == 9 ||
-        (Encal_feature_bits() & (FEAT_RUN_ENCODER | FEAT_RUN_COGGING | FEAT_RUN_PENDING)))
+    if (cal_busy())
       return false;
     // Small steps, in idle too. From the saved offset, so that steps do not add up; from the one in use, because a
     // calibration that was not saved can have moved it far from the saved one.
@@ -546,6 +639,34 @@ bool Encal_param_set(uint8_t param, int32_t value)
     // One aligned word: the control interrupt sees the old one or the new one. aligned_angle stays the calibration's.
     controller.theta_offset = (float)((value + 3600) % 3600) / 572.957795f;
     return true;
+  case PARAM_CALIBRATE: // firmware 111: #Cal over CAN
+    if (value == 0)
+    {
+      if (controller.Calibration == 1)
+        controller.Calib_error = 1; // ends it as an E-stop or #Close does
+      if (en_after_cal_pending)
+        cal_progress = CALIBRATE_FAILED_STOPPED;
+      Encal_abort();
+      Cogcal_abort();
+      return true;
+    }
+    if ((value != CALIBRATE_ALL && value != CALIBRATE_ONLY) || controller.Controller_mode != 0 || cal_busy() ||
+        cal_error_latched() || controller.wrong_product)
+      return false;
+    Calibration_start(value == CALIBRATE_ONLY);
+    return true;
+  case PARAM_OFFSET_CHECK:
+    if (value == 0)
+    {
+      if (en_checking)
+        Encal_abort(); // the one in #Cal
+      else
+        Offcheck_abort();
+      return true;
+    }
+    if ((value != 1 && value != 2) || cal_busy())
+      return false;
+    return Offcheck_start(value == 2);
   case PARAM_AFTER_CAL:
     if (value < AFTER_CAL_NOTHING || value > AFTER_CAL_BOTH)
       return false;
@@ -603,6 +724,8 @@ uint32_t Encal_feature_bits()
     f |= FEAT_RUN_ENCODER;
   if (Cogcal_state() == COGCAL_FORWARD || Cogcal_state() == COGCAL_BACKWARD)
     f |= FEAT_RUN_COGGING;
+  if (Offcheck_running())
+    f |= FEAT_RUN_OFFSET;
   if (en_after_cal_pending)
     f |= FEAT_RUN_PENDING;
   return f;

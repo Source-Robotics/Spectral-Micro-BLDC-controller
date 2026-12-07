@@ -501,6 +501,8 @@ CAN BUS CONSTANTS
 #define FEAT_RUN_PENDING (1u << 23)     // the runs after a calibration are about to start
 #define FEAT_RUN_SOUND (1u << 24)       // sound is playing
 #define FEAT_OVERCURRENT (1u << 25)     // the current error is armed (parameter 96 not 0; firmware 111)
+#define FEAT_RUN_OFFSET (1u << 26)      // the offset is being checked (parameter 98, or in #Cal; firmware 111)
+#define FEAT_RUN_ANY (FEAT_RUN_CALIBRATION | FEAT_RUN_ENCODER | FEAT_RUN_COGGING | FEAT_RUN_PENDING | FEAT_RUN_OFFSET)
 // Sound (batch 22, sound.h)
 #define PARAM_SOUND_STATE 80        // R bits 0-7 queued events, 8-18 buffered samples, 24 tones, 25 queue, 26 samples,
                                     // 27 the samples ran dry
@@ -537,6 +539,44 @@ CAN BUS CONSTANTS
                                     // stops the drive when it lasts OVERCURRENT_CONFIRM_LOOPS; 0 = no check
 #define OVERCURRENT_MAX_MA 3200     // the current sense reads to 3300 mA a phase: above it nothing would trip
 #define OVERCURRENT_CONFIRM_LOOPS (LOOP_FREQ / 400) // 2.5 ms above the threshold (counted up above it, down below it)
+#define PARAM_CALIBRATE 97          // the whole calibration over CAN, as #Cal. THE MOTOR SPINS, the shaft must be free.
+                                    // Write CALIBRATE_ALL or CALIBRATE_ONLY: only in idle, with no calibration running
+                                    // and no error latched but "not calibrated"; 0 stops it. Read: CALIBRATE_*
+#define CALIBRATE_ALL 1001          // as #Cal: the calibration, the encoder table, the offset check, the anti-cogging,
+                                    // then save. Not a small number, so that no slip of the hand spins a motor
+#define CALIBRATE_ONLY 1002         // as #Calonly: the calibration alone, not saved
+#define CALIBRATE_NONE 0            // none since power-up
+#define CALIBRATE_MOTOR 1           // running: the calibration itself
+#define CALIBRATE_ENCODER 2         // running: the encoder table
+#define CALIBRATE_OFFSET 3          // running: the offset check
+#define CALIBRATE_COGGING 4         // running: the anti-cogging
+#define CALIBRATE_DONE 5            // done and saved
+#define CALIBRATE_DONE_NOT_SAVED 6  // done, not saved (CALIBRATE_ONLY)
+#define CALIBRATE_FAILED_STOPPED 10 // stopped: an E-stop, #Close, or 0 written here
+#define CALIBRATE_FAILED_POLES 11   // the pole pairs set are not a stepper's (STEPFOC)
+#define CALIBRATE_FAILED_MAGNET 12  // the encoder does not see its magnet
+#define CALIBRATE_FAILED_SUPPLY 13  // the supply voltage is outside its limits
+#define CALIBRATE_FAILED_R 14       // the resistance: not set (STEPFOC) or not measurable (Spectral Micro)
+#define CALIBRATE_FAILED_L 15       // the inductance, the same
+#define CALIBRATE_FAILED_TURN 16    // the motor did not turn as it should: its wiring, or the shaft is not free
+#define CALIBRATE_FAILED_ENCODER 20 // calibrated, but the encoder table failed (parameter 52 says why); nothing saved
+#define CALIBRATE_FAILED_OFFSET 21  // calibrated, but the offset check failed (parameter 98 says why); nothing saved
+#define CALIBRATE_FAILED_COGGING 22 // calibrated, but the anti-cogging failed (parameter 43 says why); nothing saved
+#define CALIBRATE_FAILED_TAKEN 23   // calibrated, but a host took the drive before the rest could start; nothing saved
+#define PARAM_OFFSET_CHECK 98       // the back-EMF check of the electrical offset (offcheck.h), the shaft free. Write 1:
+                                    // only measure, 2: and correct the offset (RAM), 0: stop. Read: OFFCHECK_*
+#define PARAM_OFFSET_FOUND 99       // R the offset error at the start of the last check, 0.1 deg electrical; + = the
+                                    // drive's angle is ahead of the rotor's: parameter 61 has to go down by it
+#define PARAM_OFFSET_LEFT 100       // R the offset error measured last: what is left after the correction
+#define OFFCHECK_IDLE 0
+#define OFFCHECK_RUNNING 1
+#define OFFCHECK_DONE 3             // measured; with 2 or in #Cal: and within OFFCHECK_OK
+#define OFFCHECK_FAILED_ABORTED 4   // a command from a host came first
+#define OFFCHECK_FAILED_ERROR 5     // the drive was or went into error, or is not calibrated
+#define OFFCHECK_FAILED_STUCK 6     // the motor did not reach its speed, or gave too little back-EMF
+#define OFFCHECK_REJECTED 7         // over OFFCHECK_MAX, or the corrections did not help: the offset is as before
+#define OFFCHECK_OK 20              // 0.1 deg electrical: good
+#define OFFCHECK_MAX 450            // 0.1 deg electrical: more is not an offset error but something else
 #ifndef BUILD_COMMIT                // set by build_id.py
 #define BUILD_COMMIT 0u
 #define BUILD_TIME 0u
@@ -551,6 +591,7 @@ CAN BUS CONSTANTS
 #define ENCAL_FAILED_ERROR 5        // the drive was or went into error, or is not calibrated
 #define ENCAL_FAILED_STUCK 6        // the rotor did not follow the field (blocked, or too little current)
 #define ENCAL_REJECTED 7            // implausible: over 4 deg peak to peak, or an offset move over 60 deg electrical
+#define ENCAL_FAILED_OFFSET 8       // in #Cal (firmware 111): the table is in use, the offset check after it failed
 #define AFTER_CAL_NOTHING 0
 #define AFTER_CAL_COGGING 1         // the anti-cogging identification
 #define AFTER_CAL_BOTH 2            // the encoder table, then the anti-cogging

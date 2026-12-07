@@ -32,7 +32,8 @@ typedef struct __attribute__((packed))
 extern EncoderBlock encoder;
 extern volatile int32_t encal_offset_x10; // the electrical offset the last run moved, 0.1° (parameter 57)
 
-void Encal_start(bool save, uint8_t then_cogcal); // then_cogcal: 0 no, 1 the anti-cogging, 2 it and save all
+void Encal_start(bool save, uint8_t then_cogcal); // then_cogcal: 0 no, 1 the anti-cogging, 2 it and save all, 3 as 2
+                                                  // with the offset check between the two (#Cal)
 void Encal_abort();
 void Encal_run();               // main loop, every pass
 void Encal_step();              // control interrupt, while Controller_mode is MODE_ENCAL
@@ -45,6 +46,8 @@ void Encal_after_calibration(); // a calibration just succeeded: the encoder tab
 void Encal_after_angle_calibration(); // the offset alone (#Calangle): the anti-cogging follows if 56 is not 0
 uint32_t Encal_feature_bits();      // the encoder and anti-cogging part of parameter 79
 void Encal_skip_next_after_calibration(bool skip); // #Calonly
+void Encal_calibration_begins();            // #Cal or #Calonly starts (parameter 97's progress)
+void Encal_calibration_failed(uint8_t why); // it failed: CALIBRATE_FAILED_*
 uint8_t Encal_after_calibration_planned(); // what follows the running calibration
 bool Encal_param_get(uint8_t param, int32_t *value);
 bool Encal_param_set(uint8_t param, int32_t value);

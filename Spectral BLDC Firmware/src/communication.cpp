@@ -527,29 +527,7 @@ void UART_protocol(Stream &Serialport)
             }
             else if (strcmp(command, "Cal") == 0 || strcmp(command, "Calonly") == 0)
             {
-                Encal_skip_next_after_calibration(strcmp(command, "Calonly") == 0);
-                if (controller.reset_pin_state == 0 && controller.sleep_pin_state == 0)
-                {
-                    digitalWriteFast(SLEEP, HIGH);
-                    digitalWriteFast(RESET, HIGH);
-                    controller.reset_pin_state = 1;
-                    controller.sleep_pin_state = 1;
-                }
-                controller.Calibration = 1;
-                if (Cal_saved_current_limit <= 0.0f)
-                    Cal_saved_current_limit = PID.Iq_current_limit; // put back at the end (batch 22d)
-                controller.Spin_confirm_delta = 0; // diagnostic: clear any stale value from a prior #Cal attempt
-                Ticker_detach(TIM3);
-                controller.Controller_mode = 0; // also ends an encoder-table or anti-cogging run that was turning the motor
-                // Nothing carried into the calibration from a mode that was driving: its interrupt uses the output
-                // rotation and the tone of the last control loop as they stand, and the current integrals.
-                FOC.delay_c = 1.0f;
-                FOC.delay_s = 0.0f;
-                FOC.sound_d = 0.0f;
-                FOC.sound_q = 0.0f;
-                PID.Iq_errSum = 0.0f;
-                PID.Id_errSum = 0.0f;
-                Ticker_init(TIM3, LOOP_FREQ, Update_IT_callback_calib);
+                Calibration_start(strcmp(command, "Calonly") == 0);
             }
 
             // set get theta_offset
@@ -1280,7 +1258,8 @@ void UART_protocol(Stream &Serialport)
                                    st == ENCAL_DONE ? "done, in use" : st == ENCAL_FAILED_ABORTED ? "aborted" :
                                    st == ENCAL_FAILED_ERROR ? "failed: error or not calibrated" :
                                    st == ENCAL_FAILED_STUCK ? "failed: the rotor did not follow" :
-                                   st == ENCAL_REJECTED ? "rejected: implausible" : "idle");
+                                   st == ENCAL_REJECTED ? "rejected: implausible" :
+                                   st == ENCAL_FAILED_OFFSET ? "failed: the offset check after it" : "idle");
                 Serialport.print(encoder.valid ? (encoder.use ? "in use" : "measured, not in use") : "not measured");
                 Serialport.print("; error ");
                 Serialport.print(pp / 100.0f, 2);
@@ -1982,10 +1961,11 @@ void Uart_features_print(Stream &Serialport)
     }
     else
         Serialport.println("off");
-    if (f & (FEAT_RUN_CALIBRATION | FEAT_RUN_ENCODER | FEAT_RUN_COGGING | FEAT_RUN_PENDING))
+    if (f & FEAT_RUN_ANY)
     {
         Serialport.print("  running: ");
-        Serialport.println((f & FEAT_RUN_CALIBRATION) ? "calibration" : (f & FEAT_RUN_ENCODER) ? "encoder table" :
+        Serialport.println((f & FEAT_RUN_CALIBRATION) ? "calibration" :
+                           (f & FEAT_RUN_OFFSET) ? "offset check" : (f & FEAT_RUN_ENCODER) ? "encoder table" :
                            (f & FEAT_RUN_COGGING) ? "anti-cogging identification" : "the runs after the calibration");
     }
 }
