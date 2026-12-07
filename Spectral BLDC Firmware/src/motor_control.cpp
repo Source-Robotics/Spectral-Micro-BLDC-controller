@@ -507,10 +507,11 @@ static void Watchdog_descend()
 /// ---- The speed limit of torque and PD modes (parameter 101, firmware 111), off by default ----
 /// Those two modes ask for a current, and nothing bounded the speed it led to. Below the limit the current passes as
 /// it is. When the speed passes the limit, the speed loop, set to the limit, takes over with its own gains: it starts
-/// from no push at all (from what is asked, where that already brakes), holds the limit, and brakes when something else
-/// drives the joint. It hands back as soon as it would give the current asked for, or more: so it only ever takes
-/// current away, and nothing of it is left when the host lets go. Tried first in a model: a PI on the excess alone, as the
-/// watchdog's descend has it, wound up and swung a bare rotor between both directions at 1500 mA.
+/// from no push at all (from what is asked, where that already brakes), never gives more than is asked, and brakes when
+/// something else drives the joint. It hands back when its integral has come up to the current asked for, so when a load
+/// needs all of it. Two simpler forms did not do: a PI on the excess alone, as the watchdog's descend has it, wound up
+/// and swung a bare rotor both ways at 1500 mA (in a model); handing back as soon as the loop's output reached the
+/// current asked for let the speed ripple switch it on and off at a weak push (bench 2026-12-07, 20 mm, 100 mA).
 static int8_t speed_cap_side = 0;  // 0 below the limit; 1 or -1: the limit is being held in this direction
 static float speed_cap_i = 0.0f;   // the integral, mA, positive in that direction
 
@@ -531,20 +532,24 @@ static float Speed_cap(float iq)
   }
   const bool forward = speed_cap_side > 0;
   const float asked = forward ? iq : -iq;
-  const float e = (float)(forward ? cap - v : cap + v); // negative: too fast
+  const int32_t room = forward ? cap - v : cap + v; // negative: too fast
   const float ki = PID.Ki_v;
-  float i = speed_cap_i + e * (ki > 0.0f ? ki : 0.0001f); // without one it would not hand back
+  float i = speed_cap_i + (float)room * (ki > 0.0f ? ki : 0.0001f); // without one it would not hand back
+  if (room >= cap && i < 0.0f)
+    i = 0.0f; // it stands, or turns the other way: no braking left, the joint is not pushed back
   if (i > asked)
     i = asked;
   if (i < -PID.Iq_current_limit)
     i = -PID.Iq_current_limit;
   speed_cap_i = i;
-  const float held = i + PID.Kp_v * e;
-  if (held >= asked)
+  if (room >= 0 && i >= asked)
   {
     speed_cap_side = 0;
     return iq;
   }
+  float held = i + PID.Kp_v * (float)room;
+  if (held > asked)
+    held = asked;
   return forward ? held : -held;
 }
 
