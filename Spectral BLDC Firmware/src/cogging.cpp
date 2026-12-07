@@ -59,7 +59,9 @@ int32_t Cogging_ff_mA()
       if (h == 0 || (cogging.a[s] == 0 && cogging.b[s] == 0))
         continue; // an empty slot costs two table look-ups for nothing
       const uint32_t ha = h * angle;
-      ff += ((int32_t)cogging.a[s] * Sin_q15(ha + 4096) + (int32_t)cogging.b[s] * Sin_q15(ha)) >> 15;
+      // rounded (111): the shift alone rounds down, half a mA per harmonic, a steady -4 mA in all. The speed loop made up
+      // for it; in torque and PD modes (parameter 95) nothing does
+      ff += ((int32_t)cogging.a[s] * Sin_q15(ha + 4096) + (int32_t)cogging.b[s] * Sin_q15(ha) + 16384) >> 15;
     }
   }
   else if (cogging.mode == COGGING_MODE_TABLE)
@@ -68,7 +70,7 @@ int32_t Cogging_ff_mA()
     const int32_t f = (int32_t)(angle & ((1u << COGGING_TABLE_SHIFT) - 1));
     const int32_t t0 = cogging.table[i];
     const int32_t t1 = cogging.table[(i + 1) & (COGGING_TABLE_LEN - 1)];
-    ff = t0 + (((t1 - t0) * f) >> COGGING_TABLE_SHIFT);
+    ff = t0 + (((t1 - t0) * f + (1 << (COGGING_TABLE_SHIFT - 1))) >> COGGING_TABLE_SHIFT);
   }
   if (cogging.scale != 100)
     ff = ff * (int32_t)cogging.scale / 100;
