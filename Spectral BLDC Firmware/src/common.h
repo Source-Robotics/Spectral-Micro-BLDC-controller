@@ -115,6 +115,7 @@ typedef struct
     volatile int wd_fallback_speed = 1000;   // ticks/s, descend: the speed cap in either direction
     volatile int wd_after_action = 0;        // after hold/descend: 0 legacy, 2 brake, 3 coast
     volatile uint32_t calibration_id = 0;    // parameter 87: new at every successful calibration
+    volatile int speed_cap = 0;              // ticks/s, the speed limit of torque and PD modes (parameter 101); 0 none
     volatile int tool_id = 0;                // what the drive is built into: 0 none, 1 SSG-48, 11-33 MSG, 200-254 custom
     volatile bool eeprom_block2_ok = 0;      // the EEPROM has the bank settings block 2 lives in (0x51)
     volatile int board_product = 0;          // product lock stamp in block 2: 1 STEPFOC, 2 Spectral, 0 none

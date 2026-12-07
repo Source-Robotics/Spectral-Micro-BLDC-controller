@@ -1961,6 +1961,14 @@ void Uart_features_print(Stream &Serialport)
     }
     else
         Serialport.println("off");
+    Serialport.print("  speed limit in torque and PD modes: ");
+    if (controller.speed_cap)
+    {
+        Serialport.print(controller.speed_cap);
+        Serialport.println(" ticks/s");
+    }
+    else
+        Serialport.println("off");
     if (f & FEAT_RUN_ANY)
     {
         Serialport.print("  running: ");

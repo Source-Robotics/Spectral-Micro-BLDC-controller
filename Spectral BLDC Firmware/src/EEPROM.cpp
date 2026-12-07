@@ -301,7 +301,7 @@ static void Load_settings_from_eeprom()
 static const unsigned int SETTINGS2_INT_ADDRS[] = {
     TOOL_ID_EEPROM, WD_FALLBACK_TIME_EEPROM, WD_FALLBACK_CURRENT_EEPROM, WD_FALLBACK_SPEED_EEPROM,
     WD_AFTER_ACTION_EEPROM, BOARD_PRODUCT_EEPROM, CALIBRATION_ID_EEPROM,
-    BRAKE_COAST_EEPROM, SETTINGS2_RESERVED_I4_EEPROM, SETTINGS2_FEATURE_FLAGS_EEPROM};
+    BRAKE_COAST_EEPROM, SPEED_CAP_EEPROM, SETTINGS2_FEATURE_FLAGS_EEPROM};
 static const unsigned int SETTINGS2_FLOAT_ADDRS[] = {
     SETTINGS2_RESERVED_F1_EEPROM, SETTINGS2_RESERVED_F2_EEPROM, SETTINGS2_RESERVED_F3_EEPROM,
     SETTINGS2_RESERVED_F4_EEPROM};
@@ -326,6 +326,7 @@ static void Settings2_defaults_to_ram()
   controller.wd_after_action = WD_ACTION_LEGACY;
   controller.board_product = 0;
   controller.brake_coast = BRAKE_COAST_DEFAULT;
+  controller.speed_cap = 0;
 }
 
 /// @brief Clamp the block 2 values to what the firmware accepts (also used for values set over CAN/UART).
@@ -345,6 +346,8 @@ void Settings2_sanitize()
     controller.wd_after_action = WD_ACTION_LEGACY;
   if (controller.board_product != 1 && controller.board_product != 2)
     controller.board_product = 0;
+  if (controller.speed_cap < SPEED_CAP_MIN || controller.speed_cap > SPEED_CAP_MAX)
+    controller.speed_cap = 0;
 }
 
 static void Load_settings2_from_eeprom()
@@ -361,6 +364,7 @@ static void Load_settings2_from_eeprom()
     const int saved = readInt(BRAKE_COAST_EEPROM);
     controller.brake_coast = saved == 2 ? 1 : saved == 1 ? 0 : BRAKE_COAST_DEFAULT;
   }
+  controller.speed_cap = readInt(SPEED_CAP_EEPROM);
   Settings2_sanitize();
 }
 
@@ -378,7 +382,7 @@ static void Set_Default_settings2_block()
   writeInt(BOARD_PRODUCT_EEPROM, 0);
   writeInt(CALIBRATION_ID_EEPROM, 0);
   writeInt(BRAKE_COAST_EEPROM, 0); // not set: the default applies
-  writeInt(SETTINGS2_RESERVED_I4_EEPROM, 0);
+  writeInt(SPEED_CAP_EEPROM, 0);
   writeFloat(SETTINGS2_RESERVED_F1_EEPROM, 0);
   writeFloat(SETTINGS2_RESERVED_F2_EEPROM, 0);
   writeFloat(SETTINGS2_RESERVED_F3_EEPROM, 0);
@@ -464,6 +468,7 @@ static void Write_settings2_block()
   writeInt(WD_FALLBACK_SPEED_EEPROM, controller.wd_fallback_speed);
   writeInt(WD_AFTER_ACTION_EEPROM, controller.wd_after_action);
   writeInt(BRAKE_COAST_EEPROM, controller.brake_coast ? 2 : 1); // parameter 18: it was lost at every power-up
+  writeInt(SPEED_CAP_EEPROM, controller.speed_cap);
   writeInt(SETTINGS2_CRC_EEPROM, Crc_sure(Compute_settings2_crc_from_eeprom));
 }
 

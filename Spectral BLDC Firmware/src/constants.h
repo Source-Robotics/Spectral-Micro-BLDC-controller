@@ -191,7 +191,7 @@ EEPROM CONSTANTS
 // before 2026-11-13 holds 0 here, and the firmware's own default then applies), 1 coast, 2 brake.
 #define BRAKE_COAST_EEPROM 288
 #define BRAKE_COAST_DEFAULT 0            // this firmware when nothing is saved: coast
-#define SETTINGS2_RESERVED_I4_EEPROM 292 // unused int, reserved
+#define SPEED_CAP_EEPROM 292             // int, the speed limit of torque and PD modes, 0 = none (firmware 111; reserved before)
 #define SETTINGS2_RESERVED_F1_EEPROM 296 // unused float, reserved
 #define SETTINGS2_RESERVED_F2_EEPROM 300 // unused float, reserved
 #define SETTINGS2_RESERVED_F3_EEPROM 304 // unused float, reserved
@@ -502,6 +502,7 @@ CAN BUS CONSTANTS
 #define FEAT_RUN_SOUND (1u << 24)       // sound is playing
 #define FEAT_OVERCURRENT (1u << 25)     // the current error is armed (parameter 96 not 0; firmware 111)
 #define FEAT_RUN_OFFSET (1u << 26)      // the offset is being checked (parameter 98, or in #Cal; firmware 111)
+#define FEAT_SPEED_CAP (1u << 27)       // torque and PD modes have a speed limit (parameter 101 not 0; firmware 111)
 #define FEAT_RUN_ANY (FEAT_RUN_CALIBRATION | FEAT_RUN_ENCODER | FEAT_RUN_COGGING | FEAT_RUN_PENDING | FEAT_RUN_OFFSET)
 // Sound (batch 22, sound.h)
 #define PARAM_SOUND_STATE 80        // R bits 0-7 queued events, 8-18 buffered samples, 24 tones, 25 queue, 26 samples,
@@ -570,6 +571,12 @@ CAN BUS CONSTANTS
 #define PARAM_OFFSET_FOUND 99       // R the offset error at the start of the last check, 0.1 deg electrical; + = the
                                     // drive's angle is ahead of the rotor's: parameter 61 has to go down by it
 #define PARAM_OFFSET_LEFT 100       // R the offset error measured last: what is left after the correction
+#define PARAM_SPEED_CAP 101         // the speed limit of torque and PD modes, ticks/s: 0 = none, else SPEED_CAP_MIN to
+                                    // SPEED_CAP_MAX; saved by #Save. Nothing changes below it; beyond it the drive takes
+                                    // current away and brakes, with the speed loop's gains. The velocity limit (15) is
+                                    // the one of position and velocity modes
+#define SPEED_CAP_MIN 2000          // ticks/s: less is within the noise of the speed reading
+#define SPEED_CAP_MAX 2000000
 #define OFFCHECK_IDLE 0
 #define OFFCHECK_RUNNING 1
 #define OFFCHECK_DONE 3             // measured; with 2 or in #Cal: and within OFFCHECK_OK

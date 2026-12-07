@@ -504,6 +504,62 @@ static void Watchdog_descend()
   Torque_mode(); // clamps to the current limit
 }
 
+/// ---- The speed limit of torque and PD modes (parameter 101, firmware 111), off by default ----
+/// Those two modes ask for a current, and nothing bounded the speed it led to. Below the limit the current passes as
+/// it is. When the speed passes the limit, the speed loop, set to the limit, takes over with its own gains: it starts
+/// from no push at all (from what is asked, where that already brakes), holds the limit, and brakes when something else
+/// drives the joint. It hands back as soon as it would give the current asked for, or more: so it only ever takes
+/// current away, and nothing of it is left when the host lets go. Tried first in a model: a PI on the excess alone, as the
+/// watchdog's descend has it, wound up and swung a bare rotor between both directions at 1500 mA.
+static int8_t speed_cap_side = 0;  // 0 below the limit; 1 or -1: the limit is being held in this direction
+static float speed_cap_i = 0.0f;   // the integral, mA, positive in that direction
+
+/// @brief The current, mA, for torque or PD mode when it asks for `iq`.
+static float Speed_cap(float iq)
+{
+  const int32_t cap = controller.speed_cap;
+  const int32_t v = controller.Velocity_Filter;
+  if (speed_cap_side == 0)
+  {
+    if (v > cap)
+      speed_cap_side = 1;
+    else if (v < -cap)
+      speed_cap_side = -1;
+    else
+      return iq; // below the limit
+    speed_cap_i = 0.0f;
+  }
+  const bool forward = speed_cap_side > 0;
+  const float asked = forward ? iq : -iq;
+  const float e = (float)(forward ? cap - v : cap + v); // negative: too fast
+  const float ki = PID.Ki_v;
+  float i = speed_cap_i + e * (ki > 0.0f ? ki : 0.0001f); // without one it would not hand back
+  if (i > asked)
+    i = asked;
+  if (i < -PID.Iq_current_limit)
+    i = -PID.Iq_current_limit;
+  speed_cap_i = i;
+  const float held = i + PID.Kp_v * e;
+  if (held >= asked)
+  {
+    speed_cap_side = 0;
+    return iq;
+  }
+  return forward ? held : -held;
+}
+
+static float Within_current_limit(float iq)
+{
+  const float limit = PID.Iq_current_limit;
+  return iq > limit ? limit : (iq < -limit ? -limit : iq);
+}
+
+/// @brief What the speed limit changes about torque mode's current, mA (the setpoint itself stays the host's).
+static float Speed_cap_torque()
+{
+  return controller.speed_cap == 0 ? 0.0f : Speed_cap(Within_current_limit(PID.Iq_setpoint)) - PID.Iq_setpoint;
+}
+
 /// @brief Interrupt callback routine for FOC mode
 void IT_callback(void)
 {
@@ -660,6 +716,10 @@ void IT_callback(void)
   if (controller.Error || (controller.Controller_mode != 1 && controller.Controller_mode != 4))
     Input_filter_reset();
 
+  // and the speed limit of torque and PD modes (parameter 101) starts anew whenever they are left
+  if (controller.Error || controller.speed_cap == 0 || (controller.Controller_mode != 3 && controller.Controller_mode != 4))
+    speed_cap_side = 0;
+
   // sound (batch 22): the tones and samples for this loop, added to the output on the d (or q) axis, only while the
   // drive holds or moves; idle or an error stops it
   {
@@ -715,7 +775,7 @@ void IT_callback(void)
       break;
     case 3:
       // with the anti-cogging current if parameter 95 says so; every other caller of Torque_mode() gets none
-      Torque_mode((float)Cogging_ff_pd_torque_mA());
+      Torque_mode((float)Cogging_ff_pd_torque_mA() + Speed_cap_torque()); // and the speed limit of parameter 101
       break;
     case 4:
       PD_mode();
@@ -2570,6 +2630,8 @@ void PD_mode()
     PID.Iq_setpoint = PID.Iq_current_limit;
   else if (PID.Iq_setpoint < -PID.Iq_current_limit)
     PID.Iq_setpoint = -PID.Iq_current_limit;
+  if (controller.speed_cap != 0)
+    PID.Iq_setpoint = Within_current_limit(Speed_cap(PID.Iq_setpoint)); // the speed limit of parameter 101
 
   // PID.Iq_setpoint = -100;
 
