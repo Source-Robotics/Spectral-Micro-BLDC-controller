@@ -27,6 +27,29 @@
 
 I2C_eeprom eeprom(DEVICEADDRESS, EEPROM);
 
+/// @brief Store up to 16 bytes and make sure they are there (firmware 111). A write could be lost without an error when
+/// the control loop left the main loop little time (the core's I2C driver returns OK for a transfer the HAL was too busy
+/// to start). Bench 2026-12-07, a STEPFOC holding a position: 7 of 18 saves kept an old byte somewhere, and one of them
+/// cost the calibration. The CRC did not help: it is computed from what is stored.
+/// So: read, write what differs, until two readings in a row are right. What is already stored is not written again.
+static void Eeprom_store(unsigned int address, const uint8_t *data, unsigned int n)
+{
+  uint8_t there[16];
+  int right = 0;
+  for (int attempt = 0; attempt < 10 && right < 2; attempt++)
+  {
+    if (eeprom.readBlock(address, there, n) == n && memcmp(there, data, n) == 0)
+    {
+      right++;
+    }
+    else
+    {
+      right = 0;
+      eeprom.writeBlock(address, data, n);
+    }
+  }
+}
+
 /// @brief Write float value to pageadress location + 3.
 /// @brief If page address is 0; data will be written to 0, 1,2 and 3
 /// @param pageAddress page aaddress
@@ -35,10 +58,7 @@ void writeFloat(unsigned int pageAddress, float data)
 {
   uint8_t temp_byte[4] = {0, 0, 0, 0};
   memcpy(temp_byte, &data, 4);
-  eeprom.writeByte(pageAddress, temp_byte[0]);
-  eeprom.writeByte(pageAddress + 1, temp_byte[1]);
-  eeprom.writeByte(pageAddress + 2, temp_byte[2]);
-  eeprom.writeByte(pageAddress + 3, temp_byte[3]);
+  Eeprom_store(pageAddress, temp_byte, 4);
 }
 
 /// @brief Read float value from pageadress location + 3.
@@ -81,10 +101,7 @@ void writeInt(unsigned int pageAddress, int32_t data)
 {
   uint8_t temp_byte[4] = {0, 0, 0, 0};
   memcpy(temp_byte, &data, 4);
-  eeprom.writeByte(pageAddress, temp_byte[0]);
-  eeprom.writeByte(pageAddress + 1, temp_byte[1]);
-  eeprom.writeByte(pageAddress + 2, temp_byte[2]);
-  eeprom.writeByte(pageAddress + 3, temp_byte[3]);
+  Eeprom_store(pageAddress, temp_byte, 4);
 }
 
 /*
@@ -116,6 +133,21 @@ void writeInt_8t(unsigned int pageAddress, int8_t data)
   eeprom.writeByte(pageAddress + 3, temp_byte[3]);
 }
 */
+
+/// @brief A block's CRC for storing, computed from the EEPROM until two in a row agree: one misread would seal a CRC that
+/// the next start-up does not find, and that start-up then resets the block (firmware 111).
+static int32_t Crc_sure(uint16_t (*compute)())
+{
+  uint16_t crc = compute();
+  for (int attempt = 0; attempt < 5; attempt++)
+  {
+    const uint16_t again = compute();
+    if (again == crc)
+      break;
+    crc = again;
+  }
+  return (int32_t)crc;
+}
 
 /// @brief CRC16-CCITT update, one byte at a time.
 static uint16_t crc16_update(uint16_t crc, uint8_t data)
@@ -352,7 +384,7 @@ static void Set_Default_settings2_block()
   writeFloat(SETTINGS2_RESERVED_F3_EEPROM, 0);
   writeFloat(SETTINGS2_RESERVED_F4_EEPROM, 0);
   writeInt(SETTINGS2_FEATURE_FLAGS_EEPROM, 0);
-  writeInt(SETTINGS2_CRC_EEPROM, (int32_t)Compute_settings2_crc_from_eeprom());
+  writeInt(SETTINGS2_CRC_EEPROM, Crc_sure(Compute_settings2_crc_from_eeprom));
 }
 
 // --- Product lock (2026-11) ---
@@ -405,7 +437,7 @@ void Product_set_stamp(int product)
   if (!controller.eeprom_block2_ok)
     return;
   writeInt(BOARD_PRODUCT_EEPROM, product);
-  writeInt(SETTINGS2_CRC_EEPROM, (int32_t)Compute_settings2_crc_from_eeprom());
+  writeInt(SETTINGS2_CRC_EEPROM, Crc_sure(Compute_settings2_crc_from_eeprom));
 }
 
 /// After read_config() on the right board: a calibrated board without a stamp gets one, once.
@@ -432,7 +464,7 @@ static void Write_settings2_block()
   writeInt(WD_FALLBACK_SPEED_EEPROM, controller.wd_fallback_speed);
   writeInt(WD_AFTER_ACTION_EEPROM, controller.wd_after_action);
   writeInt(BRAKE_COAST_EEPROM, controller.brake_coast ? 2 : 1); // parameter 18: it was lost at every power-up
-  writeInt(SETTINGS2_CRC_EEPROM, (int32_t)Compute_settings2_crc_from_eeprom());
+  writeInt(SETTINGS2_CRC_EEPROM, Crc_sure(Compute_settings2_crc_from_eeprom));
 }
 
 // Forward declarations: defined near Set_Default_config() below, but read_config() (which
@@ -516,7 +548,7 @@ void read_config()
   int32_t stored_calib_crc = readInt(CALIBRATION_CRC_EEPROM);
   if (stored_calib_crc == -1 && looks_like_real_legacy_data)
   {
-    writeInt(CALIBRATION_CRC_EEPROM, (int32_t)Compute_calibration_crc_from_eeprom());
+    writeInt(CALIBRATION_CRC_EEPROM, Crc_sure(Compute_calibration_crc_from_eeprom));
   }
   else if (!Block_crc_ok(Compute_calibration_crc_from_eeprom, CALIBRATION_CRC_EEPROM, Load_calibration_from_eeprom))
   {
@@ -526,7 +558,7 @@ void read_config()
   int32_t stored_settings_crc = readInt(SETTINGS_CRC_EEPROM);
   if (stored_settings_crc == -1 && looks_like_real_legacy_data)
   {
-    writeInt(SETTINGS_CRC_EEPROM, (int32_t)Compute_settings_crc_from_eeprom());
+    writeInt(SETTINGS_CRC_EEPROM, Crc_sure(Compute_settings_crc_from_eeprom));
   }
   else if (!Block_crc_ok(Compute_settings_crc_from_eeprom, SETTINGS_CRC_EEPROM, Load_settings_from_eeprom))
   {
@@ -617,8 +649,8 @@ void Write_config()
   writeInt(VOLTAGE_LIMIT,PID.Voltage_limit);
   writeInt(COMMUTATION_DIR_EEPROM, (controller.commutation_dir < 0) ? 2 : 1);
 
-  writeInt(CALIBRATION_CRC_EEPROM, (int32_t)Compute_calibration_crc_from_eeprom());
-  writeInt(SETTINGS_CRC_EEPROM, (int32_t)Compute_settings_crc_from_eeprom());
+  writeInt(CALIBRATION_CRC_EEPROM, Crc_sure(Compute_calibration_crc_from_eeprom));
+  writeInt(SETTINGS_CRC_EEPROM, Crc_sure(Compute_settings_crc_from_eeprom));
   Write_settings2_block();
   Write_cogging_map();
   Write_encoder_map();
@@ -654,7 +686,7 @@ static void Set_Default_calibration_block()
   writeInt(CALIB_RESERVED_I2_EEPROM, 0);
   writeInt(CALIB_FEATURE_FLAGS_EEPROM, 0);
 
-  writeInt(CALIBRATION_CRC_EEPROM, (int32_t)Compute_calibration_crc_from_eeprom());
+  writeInt(CALIBRATION_CRC_EEPROM, Crc_sure(Compute_calibration_crc_from_eeprom));
 
   // Refresh RAM immediately: this can be called mid-read_config() (from within its CRC
   // check), which already read the OLD/invalid values into controller/PID before this ran.
@@ -696,7 +728,7 @@ static void Set_Default_settings_block()
   writeFloat(KP_EEPROM, 0.1400);
   writeFloat(KD_EEPROM, 0.0028);
 
-  writeInt(SETTINGS_CRC_EEPROM, (int32_t)Compute_settings_crc_from_eeprom());
+  writeInt(SETTINGS_CRC_EEPROM, Crc_sure(Compute_settings_crc_from_eeprom));
 
   // See the matching comment in Set_Default_calibration_block(): refresh RAM immediately.
   Load_settings_from_eeprom();
@@ -760,10 +792,7 @@ void Write_cogging_map()
     unsigned int n = 16 - (addr % 16); // never across a page (or bank) boundary
     if (n > sizeof(CoggingBlock) - done)
       n = sizeof(CoggingBlock) - done;
-    uint8_t old[16];
-    eeprom.readBlock(addr, old, n);
-    if (memcmp(old, p + done, n) != 0)
-      eeprom.writeBlock(addr, p + done, n);
+    Eeprom_store(addr, p + done, n);
     done += n;
   }
   const int32_t crc = (int32_t)Cogging_crc(&cogging);
@@ -837,10 +866,7 @@ void Write_encoder_map()
     unsigned int n = 16 - (addr % 16); // never across a page (or bank) boundary
     if (n > sizeof(EncoderBlock) - done)
       n = sizeof(EncoderBlock) - done;
-    uint8_t old[16];
-    eeprom.readBlock(addr, old, n);
-    if (memcmp(old, p + done, n) != 0)
-      eeprom.writeBlock(addr, p + done, n);
+    Eeprom_store(addr, p + done, n);
     done += n;
   }
   const int32_t crc = (int32_t)Encoder_crc(&encoder);
