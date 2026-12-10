@@ -192,7 +192,7 @@ EEPROM CONSTANTS
 #define BRAKE_COAST_EEPROM 288
 #define BRAKE_COAST_DEFAULT 0            // this firmware when nothing is saved: coast
 #define SPEED_CAP_EEPROM 292             // int, the speed limit of torque and PD modes, 0 = none (firmware 111; reserved before)
-#define SETTINGS2_RESERVED_F1_EEPROM 296 // unused float, reserved
+#define OVERSPEED_EEPROM 296             // float, the speed error's threshold, ticks/s, 0 = none (firmware 112; reserved before)
 #define SETTINGS2_RESERVED_F2_EEPROM 300 // unused float, reserved
 #define SETTINGS2_RESERVED_F3_EEPROM 304 // unused float, reserved
 #define SETTINGS2_RESERVED_F4_EEPROM 308 // unused float, reserved
@@ -506,6 +506,7 @@ CAN BUS CONSTANTS
 #define FEAT_RUN_OFFSET (1u << 26)      // the offset is being checked (parameter 98, or in #Cal; firmware 111)
 #define FEAT_SPEED_CAP (1u << 27)       // torque and PD modes have a speed limit (parameter 101 not 0; firmware 111)
 #define FEAT_ENCODER_HOST (1u << 28)    // the encoder table in RAM was written by a host (parameter 102; firmware 112)
+#define FEAT_OVERSPEED (1u << 29)       // the speed error has a threshold (parameter 103 not 0; firmware 112)
 #define FEAT_RUN_ANY (FEAT_RUN_CALIBRATION | FEAT_RUN_ENCODER | FEAT_RUN_COGGING | FEAT_RUN_PENDING | FEAT_RUN_OFFSET)
 // Sound (batch 22, sound.h)
 #define PARAM_SOUND_STATE 80        // R bits 0-7 queued events, 8-18 buffered samples, 24 tones, 25 queue, 26 samples,
@@ -595,6 +596,15 @@ CAN BUS CONSTANTS
 #define ENCAL_TAKE_MAX_DEG 30       // deg electrical, as THETA_OFFSET_MAX_MOVE
 #define ENCAL_TAKE_MEAN_DEG 2       // deg electrical
 #define SPEED_CAP_MAX 2000000
+#define PARAM_OVERSPEED 103         // the speed error's threshold (firmware 112), ticks/s: 0 = none, else OVERSPEED_MIN to
+                                    // OVERSPEED_MAX; saved by #Save. While the drive drives the motor (any mode, the
+                                    // watchdog's hold and descend too; not idle) and the speed stays above it for
+                                    // OVERSPEED_CONFIRM_LOOPS, the drive goes into the velocity error: it lets the motor
+                                    // go, brakes or coasts as parameter 18 says, and stays so until the error is
+                                    // cleared. For a motor driven faster than the drive can still brake it
+#define OVERSPEED_MIN 2000          // ticks/s, as SPEED_CAP_MIN
+#define OVERSPEED_MAX 2000000
+#define OVERSPEED_CONFIRM_LOOPS (LOOP_FREQ / 1000) // 1 ms above the threshold (counted up above it, down below it)
 #define OFFCHECK_IDLE 0
 #define OFFCHECK_RUNNING 1
 #define OFFCHECK_DONE 3             // measured; with 2 or in #Cal: and within OFFCHECK_OK

@@ -655,6 +655,24 @@ void IT_callback(void)
     controller.Velocity_error = 1;
     controller.Error = 1;
   }
+  /// The same error with a threshold a host sets (parameter 103, firmware 112): a motor that is being driven faster
+  /// than the drive can still brake it (no voltage left, the commutation late) is let go. Only while the drive drives
+  /// the motor, the watchdog's hold and descend included: an idle motor turned from outside is no error.
+  {
+    static uint8_t fast_loops = 0;
+    const int32_t limit = controller.overspeed;
+    if (limit != 0 && (controller.Controller_mode != 0 || wd_fallback_active) && abs(controller.Velocity_Filter) > limit)
+    {
+      if (++fast_loops >= OVERSPEED_CONFIRM_LOOPS)
+      {
+        controller.Velocity_error = 1;
+        controller.Error = 1;
+        fast_loops = 0;
+      }
+    }
+    else if (fast_loops > 0)
+      fast_loops--;
+  }
 
   /// Current error (parameter 96; the check itself follows the other errors below). It replaces a check of
   /// the raw readings against the ends of the ADC range that was never switched on.
