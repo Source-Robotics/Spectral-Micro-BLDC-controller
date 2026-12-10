@@ -524,25 +524,32 @@ static float speed_cap_i = 0.0f;   // the integral, mA, positive in that directi
 /// ripple. Taken back as the voltage of the last loop nears its limit (all of it up to 85 % of the limit, none at the
 /// limit): a d current costs w x L x Id of voltage on the q axis. Only in a host's position, velocity, torque and PD
 /// modes and the watchdog's hold and descend (id_follow_host, set in the control loop), never in the drive's own
-/// runs. With 0 nothing is added, as before.
+/// runs. With 0 nothing is added, as before. In integers: it runs in every control loop, and without a float unit
+/// the same in floats cost 10 us of the loop's 160.
 static bool id_follow_host = false;
-static float id_follow_mA = 0.0f; // what is added to the d setpoint now
+static int32_t id_follow_q8 = 0; // what is added to the d setpoint now, mA x 256
 
 static float Id_setpoint_now(float iq_setpoint)
 {
   if (!id_follow_host)
     return PID.Id_setpoint;
-  const int v = PID.Voltage_limit, bus = controller.VBUS_mV;
-  const float limit = (v > 0 && v < bus) ? v : bus; // as the current loops below limit their voltage
-  const float full = limit * limit;
-  const float used = FOC.Ud * FOC.Ud + FOC.Uq * FOC.Uq;
-  float target = fabsf(iq_setpoint) * ((float)controller.id_follow * 0.001f);
+  const int32_t v = PID.Voltage_limit, bus = controller.VBUS_mV;
+  const int32_t limit = ((v > 0 && v < bus) ? v : bus) >> 3; // as the current loops limit their voltage; in 8 mV,
+  const int32_t ud = (int32_t)FOC.Ud >> 3, uq = (int32_t)FOC.Uq >> 3; // so that the squares fit in 32 bits
+  const int32_t full = limit * limit, used = ud * ud + uq * uq;
+  const int32_t room = full / 100 * ID_FOLLOW_ROOM_PCT;
+  int32_t iq = (int32_t)iq_setpoint;
+  if (iq < 0)
+    iq = -iq;
+  if (iq > 4000)
+    iq = 4000;
+  int32_t target = iq * controller.id_follow * 32 / 125; // mA x 256: |Iq setpoint| x k / 1000
   if (used >= full)
-    target = 0.0f;
-  else if (used > ID_FOLLOW_ROOM * full) // full is above 0 here
-    target *= (full - used) / ((1.0f - ID_FOLLOW_ROOM) * full);
-  id_follow_mA += (target - id_follow_mA) * ID_FOLLOW_ALPHA;
-  return PID.Id_setpoint + id_follow_mA;
+    target = 0;
+  else if (used > room) // the share of the way from 85 % to the limit that is left, x 256
+    target = (target * ((full - used) / (((full - room) >> 8) + 1))) >> 8;
+  id_follow_q8 += (target - id_follow_q8) >> ID_FOLLOW_SHIFT;
+  return PID.Id_setpoint + (float)((id_follow_q8 + 128) >> 8);
 }
 
 /// @brief The current, mA, for torque or PD mode when it asks for `iq`.
@@ -797,7 +804,7 @@ void IT_callback(void)
                    ((controller.Controller_mode >= 1 && controller.Controller_mode <= 4) || wd_fallback_active) &&
                    Cogcal_state() != COGCAL_FORWARD && Cogcal_state() != COGCAL_BACKWARD && !Offcheck_running();
   if (!id_follow_host)
-    id_follow_mA = 0.0f; // it starts from nothing the next time
+    id_follow_q8 = 0; // it starts from nothing the next time
 
   /// If there is no error driver can operate normaly
   /// If error is active we will immediately go to idle

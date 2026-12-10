@@ -609,12 +609,14 @@ CAN BUS CONSTANTS
 #define PARAM_ID_FOLLOW 104         // a d current that follows the load (firmware 112): mA of d current per A of
                                     // |Iq setpoint|, 0 to ID_FOLLOW_MAX, on top of parameter 58; 0 = none; saved by
                                     // #Save. In a host's position, velocity, torque and PD modes and the watchdog's
-                                    // hold and descend, not in the drive's own runs. Low-passed (ID_FOLLOW_ALPHA),
-                                    // and taken back as the voltage nears its limit (ID_FOLLOW_ROOM), because a d
-                                    // current costs voltage at speed
+                                    // hold and descend, not in the drive's own runs. Low-passed (ID_FOLLOW_SHIFT),
+                                    // and taken back as the voltage nears its limit (ID_FOLLOW_ROOM_PCT), because a
+                                    // d current costs voltage at speed
 #define ID_FOLLOW_MAX 500           // mA per A
-#define ID_FOLLOW_ALPHA (200.0f / LOOP_FREQ) // per loop: a low-pass of 5 ms, so that it does not follow the ripple
-#define ID_FOLLOW_ROOM 0.72f                 // 0.85 squared: all of it up to 85 % of the voltage limit, none at the limit
+#define ID_FOLLOW_SHIFT 5           // the low-pass moves 1/32 of the way per loop: 5 ms at 6250 Hz, 6.4 ms at 5000 Hz,
+                                    // so that it does not follow the current ripple
+#define ID_FOLLOW_ROOM_PCT 72       // percent of the voltage limit squared (0.85 squared): all of it up to 85 % of
+                                    // the limit, none at the limit
 #define OFFCHECK_IDLE 0
 #define OFFCHECK_RUNNING 1
 #define OFFCHECK_DONE 3             // measured; with 2 or in #Cal: and within OFFCHECK_OK
