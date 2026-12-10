@@ -3546,6 +3546,13 @@ void Input_filter_reset()
   if_ready = 0;
 }
 
+/// @brief The position reading moved by d ticks without the shaft moving (the encoder table was switched, firmware
+/// 112): the filtered position moves with it.
+void Input_filter_shift(int32_t d)
+{
+  if_pos_q += (int64_t)d * 65536;
+}
+
 /// @brief The position input filter, parameter 74 (Hz): a critically
 /// damped second-order filter from the host's position and speed setpoints to the loops, so the staircase a 50-250 Hz
 /// host sends becomes a smooth path. Position mode (speed = the feedforward) and PD mode (speed = the setpoint) only.

@@ -25,7 +25,7 @@
 // firmware loaded (not a stale value from EEPROM). Should match the GitHub release tag (Vxxx).
 // From 109 the STEPFOC and the Spectral Micro share their version numbers (owner, 2026-11-08): the Spectral goes
 // from 107 straight to 109, and both release together from then on.
-#define FIRMWARE_VERSION 111
+#define FIRMWARE_VERSION 112
 
 #define MAX_DRIVE_CURRENT 2800 // 2500 mA
 
@@ -314,7 +314,7 @@ CAN BUS CONSTANTS
 //   1 histogram: count (u16), sum (i32) of bin `index`; the mean is sum / count
 //   2 harmonics: harmonic (u16, 0 = slot unused), a (i16 mA, cosine), b (i16 mA, sine) of slot `index`
 //   3 table:     entries index, index+1, index+2 (i16 mA; past the end 0)
-// IN_BUFFER_WRITE: data frame, DLC 8, the OUT_BUFFER_DATA layout; kinds 2 and 3 only. In RAM until IN_SAVE_CONFIG.
+// IN_BUFFER_WRITE: data frame, DLC 8, the OUT_BUFFER_DATA layout; kinds 2, 3 and 5 only. In RAM until IN_SAVE_CONFIG.
 #define IN_BUFFER_READ 41
 #define OUT_BUFFER_DATA 42
 #define IN_BUFFER_WRITE 43
@@ -323,6 +323,8 @@ CAN BUS CONSTANTS
 #define BUFFER_COGGING_HARMONICS 2
 #define BUFFER_COGGING_TABLE 3
 #define BUFFER_ENCODER_TABLE 4      // the encoder table: 128 entries (1/16 count), 3 per frame; read only
+#define BUFFER_ENCODER_STAGED 5     // an encoder table from a host, before it is taken (parameter 102): the same layout,
+                                    // read and write (firmware 112)
 // Sound through the motor (batch 22, sound.h). Data frames, big-endian, no answer:
 // IN_SOUND, DLC 8: op (u8), channel (u8), a (u16), b (u16), c (u16):
 //   op 0 stop everything; 1 a tone now (channel 0-3, a = Hz, b = mA, c = ms, 0 = until stopped);
@@ -503,6 +505,7 @@ CAN BUS CONSTANTS
 #define FEAT_OVERCURRENT (1u << 25)     // the current error is armed (parameter 96 not 0; firmware 111)
 #define FEAT_RUN_OFFSET (1u << 26)      // the offset is being checked (parameter 98, or in #Cal; firmware 111)
 #define FEAT_SPEED_CAP (1u << 27)       // torque and PD modes have a speed limit (parameter 101 not 0; firmware 111)
+#define FEAT_ENCODER_HOST (1u << 28)    // the encoder table in RAM was written by a host (parameter 102; firmware 112)
 #define FEAT_RUN_ANY (FEAT_RUN_CALIBRATION | FEAT_RUN_ENCODER | FEAT_RUN_COGGING | FEAT_RUN_PENDING | FEAT_RUN_OFFSET)
 // Sound (batch 22, sound.h)
 #define PARAM_SOUND_STATE 80        // R bits 0-7 queued events, 8-18 buffered samples, 24 tones, 25 queue, 26 samples,
@@ -576,6 +579,21 @@ CAN BUS CONSTANTS
                                     // current away and brakes, with the speed loop's gains. The velocity limit (15) is
                                     // the one of position and velocity modes
 #define SPEED_CAP_MIN 2000          // ticks/s: less is within the noise of the speed reading
+#define PARAM_ENCAL_TAKE 102        // an encoder table measured outside the drive (firmware 112), for a motor that cannot
+                                    // turn freely where it is. The host writes the 128 entries to buffer 5 (1/16 count
+                                    // of the shaft, entry i = how far the encoder reads ahead at raw count 128 i; reads
+                                    // them back), then writes 1: the drive checks them and uses them from the next
+                                    // control loop on, in any mode, without a step in its position loop. In RAM until
+                                    // #Save; 53 switches the table off and on. Writing 0 forgets what was written to
+                                    // buffer 5. Read: ENCAL_TAKE_*
+#define ENCAL_TAKE_NONE 0           // the table in RAM, if there is one, is the drive's own (52, #Cal)
+#define ENCAL_TAKE_HOST 1           // the table in RAM was written by a host
+#define ENCAL_TAKE_INCOMPLETE 10    // refused, the table in force is as before: not all 128 entries were written
+#define ENCAL_TAKE_LARGE 11         // refused: an entry beyond ENCAL_TAKE_MAX_DEG, or over 4 deg of the shaft peak to peak
+#define ENCAL_TAKE_MEAN 12          // refused: its mean is beyond ENCAL_TAKE_MEAN_DEG (the mean is the electrical offset's, 61)
+#define ENCAL_TAKE_BUSY 13          // refused: a calibration, or a run that follows one, is on
+#define ENCAL_TAKE_MAX_DEG 30       // deg electrical, as THETA_OFFSET_MAX_MOVE
+#define ENCAL_TAKE_MEAN_DEG 2       // deg electrical
 #define SPEED_CAP_MAX 2000000
 #define OFFCHECK_IDLE 0
 #define OFFCHECK_RUNNING 1

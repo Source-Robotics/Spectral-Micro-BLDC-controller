@@ -31,6 +31,10 @@ static float en_saved_id = 0.0f;
 static uint8_t en_saved_use = 0;
 static int32_t *en_sum = nullptr; // scratch (the capture buffer): [0, 128) forward, [128, 256) backward, 1/16 count
 static int32_t *en_cnt = nullptr; // samples per bin, the same layout
+static volatile uint16_t en_raw = 0;                   // the count as it was read last, before the table
+static int16_t en_staged[ENCAL_TABLE_LEN];             // the table a host is writing (buffer 5)
+static uint32_t en_staged_mask[ENCAL_TABLE_LEN / 32];  // which of its entries were written
+static uint8_t en_take = ENCAL_TAKE_NONE;              // why the last take was refused (parameter 102)
 
 // Control-interrupt state
 #define EN_OFF 0
@@ -49,6 +53,8 @@ static float en_k = 0.0f;                 // 1/16 counts per electrical radian
 static float en_span = 0.0f;              // one shaft turn, electrical rad
 static volatile int32_t en_samples = 0;
 static volatile int32_t en_bad = 0;       // samples more than 100° electrical off: the rotor is not following
+
+static bool cal_busy();
 
 uint8_t Encal_state()
 {
@@ -90,7 +96,7 @@ void Encoder_sanitize()
   encoder.version = ENCODER_BLOCK_VERSION;
   if (encoder.after_cal > AFTER_CAL_BOTH)
     encoder.after_cal = AFTER_CAL_NOTHING;
-  encoder.valid = encoder.valid ? 1 : 0;
+  encoder.valid = encoder.valid == 2 ? 2 : (encoder.valid ? 1 : 0);
   for (int k = 0; k < 2; k++)
     if (encoder.zero_trim[k] > ZERO_TRIM_MAX || encoder.zero_trim[k] < -ZERO_TRIM_MAX)
       encoder.zero_trim[k] = 0;
@@ -99,12 +105,51 @@ void Encoder_sanitize()
 
 uint16_t Encoder_correct(uint16_t raw)
 {
+  en_raw = raw;
   if (!encoder.use)
     return raw;
   const uint32_t i = raw >> 7, f = raw & 127;
   const int32_t t0 = encoder.table[i], t1 = encoder.table[(i + 1) & (ENCAL_TABLE_LEN - 1)];
   const int32_t corr16 = t0 + (((t1 - t0) * (int32_t)f) >> 7); // linear between the entries, 1/16 count
   return (uint16_t)(((int32_t)raw - ((corr16 + 8) >> 4)) & (CPR - 1));
+}
+
+/// Switch the table in force on or off, or to `table`, between two control loops. The position jumps by the
+/// difference of the two corrections at this angle (at most a table's peak to peak); the position of the loop before
+/// and the position setpoint move with it, so the speed reading and a position hold see no step.
+static void en_switch(uint8_t use, const int16_t *table)
+{
+  const uint32_t irq = __get_PRIMASK();
+  __disable_irq();
+  if (table)
+  {
+    memcpy(encoder.table, table, sizeof(encoder.table));
+    encoder.valid = 2;
+  }
+  encoder.use = use;
+  int32_t d = (int32_t)Encoder_correct(en_raw) - (int32_t)controller.Old_Position_Raw;
+  if (d > CPR2)
+    d -= CPR;
+  else if (d < -CPR2)
+    d += CPR;
+  int32_t r = (int32_t)controller.Old_Position_Raw + d;
+  if (r < 0)
+  {
+    r += CPR;
+    controller.ROTATIONS = controller.ROTATIONS - 1;
+  }
+  else if (r >= CPR)
+  {
+    r -= CPR;
+    controller.ROTATIONS = controller.ROTATIONS + 1;
+  }
+  controller.Old_Position_Raw = (uint16_t)r;
+  controller.Position_Raw = (uint16_t)r;
+  controller.Old_Position_Ticks = controller.Old_Position_Ticks + d;
+  controller.Position_Ticks = controller.Position_Ticks + d;
+  PID.Position_setpoint = PID.Position_setpoint + d;
+  Input_filter_shift(d);
+  __set_PRIMASK(irq);
 }
 
 /// Leave the open loop: restore the user's d-axis setpoint, hold the position the shaft is at.
@@ -315,7 +360,7 @@ static uint8_t en_fit()
   const uint32_t irq = __get_PRIMASK();
   __disable_irq();
   memcpy(encoder.table, table, sizeof(table));
-  encoder.valid = 1;
+  encoder.valid = 1; // the drive's own, also after a host's table
   encoder.use = 1;
   float off = controller.theta_offset + shift;
   while (off >= PI2)
@@ -567,6 +612,9 @@ bool Encal_param_get(uint8_t param, int32_t *value)
   case PARAM_TRIM_H1_AFTER:
     *value = cogcal_h1_after_x10;
     return true;
+  case PARAM_ENCAL_TAKE:
+    *value = en_take >= ENCAL_TAKE_INCOMPLETE ? en_take : (encoder.valid == 2 ? ENCAL_TAKE_HOST : ENCAL_TAKE_NONE);
+    return true;
   default:
     return false;
   }
@@ -596,10 +644,69 @@ static bool cal_error_latched()
          controller.Current_error || Gripper.estop_error;
 }
 
+int16_t Encal_staged_get(uint16_t i)
+{
+  return i < ENCAL_TABLE_LEN ? en_staged[i] : 0;
+}
+
+void Encal_staged_put(uint16_t i, int16_t v)
+{
+  if (i >= ENCAL_TABLE_LEN)
+    return;
+  en_staged[i] = v;
+  en_staged_mask[i >> 5] |= 1u << (i & 31);
+}
+
+/// The table a host wrote: complete and plausible? ENCAL_TAKE_HOST if it may be taken.
+static uint8_t en_staged_check()
+{
+  if (cal_busy() || controller.pole_pairs <= 0)
+    return ENCAL_TAKE_BUSY;
+  int32_t lo = INT32_MAX, hi = INT32_MIN, sum = 0;
+  for (int i = 0; i < ENCAL_TABLE_LEN; i++)
+  {
+    if (!(en_staged_mask[i >> 5] & (1u << (i & 31))))
+      return ENCAL_TAKE_INCOMPLETE;
+    const int32_t t = en_staged[i];
+    sum += t;
+    if (t < lo)
+      lo = t;
+    if (t > hi)
+      hi = t;
+  }
+  // one deg electrical is 16 CPR / 360 / pole pairs of the table's 1/16 counts: 728 / pole pairs
+  const int32_t deg = (16 * CPR / 360) / controller.pole_pairs;
+  if (hi > ENCAL_TAKE_MAX_DEG * deg || lo < -ENCAL_TAKE_MAX_DEG * deg || (hi - lo) > 4 * 16 * CPR / 360)
+    return ENCAL_TAKE_LARGE;
+  const int32_t mean = sum / ENCAL_TABLE_LEN;
+  if (mean > ENCAL_TAKE_MEAN_DEG * deg || mean < -ENCAL_TAKE_MEAN_DEG * deg)
+    return ENCAL_TAKE_MEAN;
+  return ENCAL_TAKE_HOST;
+}
+
 bool Encal_param_set(uint8_t param, int32_t value)
 {
   switch (param)
   {
+  case PARAM_ENCAL_TAKE: // firmware 112: a table measured outside the drive
+    if (value != 0 && value != 1)
+      return false;
+    en_take = value ? en_staged_check() : (uint8_t)ENCAL_TAKE_NONE;
+    if (value && en_take != ENCAL_TAKE_HOST)
+      return false; // the staged entries stay, so that the host can read what it sent
+    if (value)
+    {
+      en_switch(1, en_staged);
+      en_take = ENCAL_TAKE_NONE;
+      // an anti-cogging set from before was found on another encoder correction: off until identified again
+      if (cogging.mode != COGGING_MODE_OFF)
+      {
+        cogging.mode = COGGING_MODE_OFF;
+        Cogcal_mark_stale();
+      }
+    }
+    memset(en_staged_mask, 0, sizeof(en_staged_mask)); // taken or forgotten: the next table is written whole
+    return true;
   case PARAM_ENCAL:
     if (value == 0)
     {
@@ -614,7 +721,7 @@ bool Encal_param_set(uint8_t param, int32_t value)
   case PARAM_ENCAL_USE:
     if (en_running())
       return false;
-    encoder.use = (value == 1 && encoder.valid) ? 1 : 0;
+    en_switch((value == 1 && encoder.valid) ? 1 : 0, nullptr);
     return true;
   case PARAM_ZERO_TRIM1:
   case PARAM_ZERO_TRIM2:
@@ -707,6 +814,8 @@ uint32_t Encal_feature_bits()
     f |= FEAT_ENCODER_MEASURED;
   if (encoder.use)
     f |= FEAT_ENCODER_IN_USE;
+  if (encoder.valid == 2)
+    f |= FEAT_ENCODER_HOST;
   if (Cogging_has_set(COGGING_MODE_HARMONICS) || Cogging_has_set(COGGING_MODE_TABLE))
     f |= FEAT_COGGING_SET;
   if (cogging.mode != COGGING_MODE_OFF)

@@ -81,6 +81,7 @@ float Vel_int_setpoint(float position_error, float speed_ff); // the integral's 
 void Input_filter(int32_t pos_in, float pos_forward, float vel_in, float *position_error, float *speed); // parameter 74
 float Setpoint_forward(float speed); // parameter 94: how far the setpoint has run on since the command, ticks
 void Input_filter_reset();
+void Input_filter_shift(int32_t d); // the position reading moved by d ticks, the shaft did not
 extern float Cal_saved_current_limit; // the current limit when #Cal started (batch 22d)
 void Cal_restore_current_limit();     // put it back when the calibration ends
 void Stack_paint();                   // end of setup(): the free RAM painted (parameter 83)

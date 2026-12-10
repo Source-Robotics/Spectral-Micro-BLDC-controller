@@ -1240,12 +1240,12 @@ void UART_protocol(Stream &Serialport)
                 else if (strcmp(argument, "off") == 0)
                 {
                     if (!encal_turning)
-                        encoder.use = 0;
+                        Encal_param_set(PARAM_ENCAL_USE, 0);
                 }
                 else if (strcmp(argument, "on") == 0)
                 {
                     if (!encal_turning)
-                        encoder.use = encoder.valid;
+                        Encal_param_set(PARAM_ENCAL_USE, 1);
                 }
                 else if (strlen(argument) == 0 || strcmp(argument, "save") == 0 || strcmp(argument, "all") == 0)
                     Encal_start(strcmp(argument, "save") == 0, strcmp(argument, "all") == 0 ? 2 : 0);
@@ -1260,7 +1260,9 @@ void UART_protocol(Stream &Serialport)
                                    st == ENCAL_FAILED_STUCK ? "failed: the rotor did not follow" :
                                    st == ENCAL_REJECTED ? "rejected: implausible" :
                                    st == ENCAL_FAILED_OFFSET ? "failed: the offset check after it" : "idle");
-                Serialport.print(encoder.valid ? (encoder.use ? "in use" : "measured, not in use") : "not measured");
+                if (encoder.valid == 2)
+                    Serialport.print("from a host, "); // written over CAN (parameter 102), not measured by the drive
+                Serialport.print(encoder.valid ? (encoder.use ? "in use" : encoder.valid == 2 ? "not in use" : "measured, not in use") : "not measured");
                 Serialport.print("; error ");
                 Serialport.print(pp / 100.0f, 2);
                 Serialport.print(" deg peak to peak, ");

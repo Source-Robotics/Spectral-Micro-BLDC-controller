@@ -23,7 +23,7 @@ typedef struct __attribute__((packed))
   uint8_t version;   // ENCODER_BLOCK_VERSION
   uint8_t use;       // 1: the raw count is corrected with the table (parameter 53)
   uint8_t after_cal; // AFTER_CAL_*: what runs when a calibration succeeds (parameter 56)
-  uint8_t valid;     // 1: the table was measured
+  uint8_t valid;     // 1: the table was measured by the drive, 2: written by a host (parameter 102)
   int8_t zero_trim[2]; // current-sense zero trims, counts, added to the zeros measured at start (batch 11)
   int16_t gain_trim;   // reserved: a gain trim of current channel 2
   int16_t table[ENCAL_TABLE_LEN];
@@ -52,5 +52,7 @@ uint8_t Encal_after_calibration_planned(); // what follows the running calibrati
 bool Encal_param_get(uint8_t param, int32_t *value);
 bool Encal_param_set(uint8_t param, int32_t value);
 void Sense_trim_add(int32_t dz1, int32_t dz2); // move the zeros in use and the stored trims, counts
+int16_t Encal_staged_get(uint16_t i);           // buffer 5: the table a host is writing (parameter 102)
+void Encal_staged_put(uint16_t i, int16_t v);
 
 #endif

@@ -261,6 +261,7 @@ static uint16_t Buffer_len(uint8_t kind)
   case BUFFER_COGGING_TABLE:
     return COGGING_TABLE_LEN;
   case BUFFER_ENCODER_TABLE:
+  case BUFFER_ENCODER_STAGED:
     return ENCAL_TABLE_LEN;
   default:
     return 0;
@@ -301,9 +302,10 @@ static void Buffer_frame(uint8_t kind, uint16_t index, uint8_t *d)
         Put16(d + 2 + 2 * k, cogging.table[index + k]);
     break;
   case BUFFER_ENCODER_TABLE:
+  case BUFFER_ENCODER_STAGED:
     for (int k = 0; k < 3; k++)
       if (index + k < ENCAL_TABLE_LEN)
-        Put16(d + 2 + 2 * k, encoder.table[index + k]);
+        Put16(d + 2 + 2 * k, kind == BUFFER_ENCODER_TABLE ? encoder.table[index + k] : Encal_staged_get(index + k));
     break;
   default:
     break;
@@ -341,11 +343,12 @@ void Scope_pump()
     msg.id = Combine_2_CAN_ID(controller.CAN_ID, OUT_BUFFER_DATA, controller.Error);
     if (!CANSend(&msg))
       return;
-    out_next += (out_kind == BUFFER_COGGING_TABLE || out_kind == BUFFER_ENCODER_TABLE) ? 3 : 1;
+    out_next += (out_kind >= BUFFER_COGGING_TABLE) ? 3 : 1; // the three tables: 3 entries a frame
   }
 }
 
-/// @brief IN_BUFFER_WRITE: the anti-cogging harmonics and table, in RAM until IN_SAVE_CONFIG.
+/// @brief IN_BUFFER_WRITE: the anti-cogging harmonics and table, in RAM until IN_SAVE_CONFIG; an encoder table from a
+/// host goes to its own buffer and into use with parameter 102.
 void Scope_write(const uint8_t *data)
 {
   const uint16_t header = ((uint16_t)data[0] << 8) | data[1];
@@ -366,6 +369,11 @@ void Scope_write(const uint8_t *data)
     for (int k = 0; k < 3; k++)
       if (index + k < COGGING_TABLE_LEN)
         cogging.table[index + k] = Get16(data + 2 + 2 * k);
+  }
+  else if (kind == BUFFER_ENCODER_STAGED)
+  {
+    for (int k = 0; k < 3; k++)
+      Encal_staged_put(index + k, Get16(data + 2 + 2 * k)); // past the end: ignored
   }
 }
 
