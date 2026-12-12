@@ -295,6 +295,11 @@ static void Load_settings_from_eeprom()
   controller.Max_temperature = readInt(TEMPERATURE_ERROR);
   controller.Max_Vbus = readInt(VOLTAGE_ERROR);
   PID.Voltage_limit = readInt(VOLTAGE_LIMIT);
+  // A board saved by firmware from before the voltage limit existed reads this slot unwritten, as -1. The loops
+  // already take anything not above 0 as "the supply"; 0 says the same and a host can write it back (writes refuse
+  // negatives), so reading every setting and writing it back works on those boards too.
+  if (PID.Voltage_limit < 0)
+    PID.Voltage_limit = 0;
 }
 
 // --- Settings block 2 (see constants.h: block 1 is frozen; new settings go here) ---
