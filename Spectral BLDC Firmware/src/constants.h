@@ -620,8 +620,9 @@ CAN BUS CONSTANTS
                                     // the limit, none at the limit
 #define PARAM_VEL_ANTI_WINDUP 105   // the speed loop's anti-windup (firmware 112): 1 = its integral does not sum while
                                     // the output is already at the current limit and the error would drive it further,
-                                    // so a motor held off its position does not store a push it gives back when let
-                                    // go; 0 = as before (the default). Wherever the speed loop runs; saved by #Save
+                                    // so a motor held off its position at the limit goes less far past it when let go
+                                    // (what the integral gathered before the limit stays); 0 = as before (the default).
+                                    // Wherever the speed loop runs; saved by #Save
 #define OFFCHECK_IDLE 0
 #define OFFCHECK_RUNNING 1
 #define OFFCHECK_DONE 3             // measured; with 2 or in #Cal: and within OFFCHECK_OK
