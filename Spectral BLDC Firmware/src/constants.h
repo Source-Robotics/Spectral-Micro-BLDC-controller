@@ -194,7 +194,7 @@ EEPROM CONSTANTS
 #define SPEED_CAP_EEPROM 292             // int, the speed limit of torque and PD modes, 0 = none (firmware 111; reserved before)
 #define OVERSPEED_EEPROM 296             // float, the speed error's threshold, ticks/s, 0 = none (firmware 112; reserved before)
 #define ID_FOLLOW_EEPROM 300             // float, parameter 104: mA of d current per A of |Iq setpoint| (firmware 112; reserved before)
-#define SETTINGS2_RESERVED_F3_EEPROM 304 // unused float, reserved
+#define VEL_ANTI_WINDUP_EEPROM 304       // float, parameter 105: 1 = the speed loop's anti-windup on (firmware 112; reserved before)
 #define SETTINGS2_RESERVED_F4_EEPROM 308 // unused float, reserved
 #define SETTINGS2_FEATURE_FLAGS_EEPROM 312 // unused bitmask, reserved for "is configured" flags
 
@@ -508,6 +508,7 @@ CAN BUS CONSTANTS
 #define FEAT_ENCODER_HOST (1u << 28)    // the encoder table in RAM was written by a host (parameter 102; firmware 112)
 #define FEAT_OVERSPEED (1u << 29)       // the speed error has a threshold (parameter 103 not 0; firmware 112)
 #define FEAT_ID_FOLLOW (1u << 30)       // a d current follows the load (parameter 104 not 0; firmware 112)
+#define FEAT_VEL_ANTI_WINDUP (1u << 31) // the speed loop's integral stops at the current limit (parameter 105; firmware 112)
 #define FEAT_RUN_ANY (FEAT_RUN_CALIBRATION | FEAT_RUN_ENCODER | FEAT_RUN_COGGING | FEAT_RUN_PENDING | FEAT_RUN_OFFSET)
 // Sound (batch 22, sound.h)
 #define PARAM_SOUND_STATE 80        // R bits 0-7 queued events, 8-18 buffered samples, 24 tones, 25 queue, 26 samples,
@@ -617,6 +618,10 @@ CAN BUS CONSTANTS
                                     // so that it does not follow the current ripple
 #define ID_FOLLOW_ROOM_PCT 72       // percent of the voltage limit squared (0.85 squared): all of it up to 85 % of
                                     // the limit, none at the limit
+#define PARAM_VEL_ANTI_WINDUP 105   // the speed loop's anti-windup (firmware 112): 1 = its integral does not sum while
+                                    // the output is already at the current limit and the error would drive it further,
+                                    // so a motor held off its position does not store a push it gives back when let
+                                    // go; 0 = as before (the default). Wherever the speed loop runs; saved by #Save
 #define OFFCHECK_IDLE 0
 #define OFFCHECK_RUNNING 1
 #define OFFCHECK_DONE 3             // measured; with 2 or in #Cal: and within OFFCHECK_OK

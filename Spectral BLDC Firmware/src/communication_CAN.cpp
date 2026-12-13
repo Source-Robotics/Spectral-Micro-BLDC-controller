@@ -1304,6 +1304,8 @@ bool Param_get(uint8_t param, int32_t *value)
             bits |= FEAT_OVERSPEED;
         if (controller.id_follow != 0)
             bits |= FEAT_ID_FOLLOW;
+        if (controller.vel_anti_windup)
+            bits |= FEAT_VEL_ANTI_WINDUP;
         if (Sound_active())
             bits |= FEAT_RUN_SOUND;
         if (controller.Calibration == 1)
@@ -1331,6 +1333,9 @@ bool Param_get(uint8_t param, int32_t *value)
         return true;
     case PARAM_ID_FOLLOW:
         *value = controller.id_follow;
+        return true;
+    case PARAM_VEL_ANTI_WINDUP:
+        *value = controller.vel_anti_windup;
         return true;
     case PARAM_FAST_TRIG:
         *value = controller.fast_trig;
@@ -1419,6 +1424,11 @@ bool Param_set(uint8_t param, int32_t value)
         if (value < 0 || value > ID_FOLLOW_MAX)
             return false;
         controller.id_follow = value;
+        return true;
+    case PARAM_VEL_ANTI_WINDUP: // firmware 112
+        if (value != 0 && value != 1)
+            return false;
+        controller.vel_anti_windup = value;
         return true;
     case PARAM_OVERCURRENT_MA:
         if (value < 0 || value > OVERCURRENT_MAX_MA)

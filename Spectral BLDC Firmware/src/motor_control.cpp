@@ -3530,16 +3530,25 @@ void Comm_delay_update()
 /// integral sums and is clamped at the current limit. err_p is the speed error of the proportional part, err_i the one
 /// the integral sums (they differ only with the deadband of parameter 75). Batch 18's anti-windup decay (parameter 73)
 /// was removed in batch 19: on the bench it made a saturated speed step worse and changed nothing in moves or stalls.
+/// Parameter 105 (firmware 112) is another rule, conditional integration: the integral does not sum while the output
+/// is already at the limit and the error would drive it further. It keeps its value, it is not pulled toward zero,
+/// and sums again as soon as the output leaves the limit or the error turns round. Without it a motor held off its
+/// position at the limit fills the integral to the limit too, and gives that push back when it is let go.
 float Velocity_pi(float err_p, float err_i)
 {
   const float limit = current_limit_override >= 0.0f ? current_limit_override : PID.Iq_current_limit;
   const float ff = PID.Feedforward_current + Cogging_ff_mA();
-  PID.V_errSum = PID.V_errSum + err_i * PID.Ki_v;
+  const float p = PID.Kp_v * err_p;
+  const float before = p + PID.V_errSum + ff;
+  const bool hold = controller.vel_anti_windup &&
+                    ((before >= limit && err_i > 0.0f) || (before <= -limit && err_i < 0.0f)); // parameter 105
+  if (!hold)
+    PID.V_errSum = PID.V_errSum + err_i * PID.Ki_v;
   if (PID.V_errSum > limit)
     PID.V_errSum = limit;
   else if (PID.V_errSum < -limit)
     PID.V_errSum = -limit;
-  float iq = PID.Kp_v * err_p + PID.V_errSum + ff;
+  float iq = p + PID.V_errSum + ff;
   if (iq > limit)
     iq = limit;
   else if (iq < -limit)

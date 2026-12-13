@@ -308,7 +308,7 @@ static const unsigned int SETTINGS2_INT_ADDRS[] = {
     WD_AFTER_ACTION_EEPROM, BOARD_PRODUCT_EEPROM, CALIBRATION_ID_EEPROM,
     BRAKE_COAST_EEPROM, SPEED_CAP_EEPROM, SETTINGS2_FEATURE_FLAGS_EEPROM};
 static const unsigned int SETTINGS2_FLOAT_ADDRS[] = {
-    OVERSPEED_EEPROM, ID_FOLLOW_EEPROM, SETTINGS2_RESERVED_F3_EEPROM,
+    OVERSPEED_EEPROM, ID_FOLLOW_EEPROM, VEL_ANTI_WINDUP_EEPROM,
     SETTINGS2_RESERVED_F4_EEPROM};
 
 static uint16_t Compute_settings2_crc_from_eeprom()
@@ -334,6 +334,7 @@ static void Settings2_defaults_to_ram()
   controller.speed_cap = 0;
   controller.overspeed = 0;
   controller.id_follow = 0;
+  controller.vel_anti_windup = 0;
 }
 
 /// @brief Clamp the block 2 values to what the firmware accepts (also used for values set over CAN/UART).
@@ -359,6 +360,8 @@ void Settings2_sanitize()
     controller.overspeed = 0;
   if (controller.id_follow < 0 || controller.id_follow > ID_FOLLOW_MAX)
     controller.id_follow = 0;
+  if (controller.vel_anti_windup != 0 && controller.vel_anti_windup != 1)
+    controller.vel_anti_windup = 0;
 }
 
 static void Load_settings2_from_eeprom()
@@ -382,6 +385,7 @@ static void Load_settings2_from_eeprom()
     controller.overspeed = (f >= (float)OVERSPEED_MIN && f <= (float)OVERSPEED_MAX) ? (int)f : 0;
     const float k = readFloat(ID_FOLLOW_EEPROM); // reserved before too
     controller.id_follow = (k >= 0.0f && k <= (float)ID_FOLLOW_MAX) ? (int)k : 0;
+    controller.vel_anti_windup = readFloat(VEL_ANTI_WINDUP_EEPROM) == 1.0f ? 1 : 0; // reserved before too: 0 or blank
   }
   Settings2_sanitize();
 }
@@ -403,7 +407,7 @@ static void Set_Default_settings2_block()
   writeInt(SPEED_CAP_EEPROM, 0);
   writeFloat(OVERSPEED_EEPROM, 0);
   writeFloat(ID_FOLLOW_EEPROM, 0);
-  writeFloat(SETTINGS2_RESERVED_F3_EEPROM, 0);
+  writeFloat(VEL_ANTI_WINDUP_EEPROM, 0);
   writeFloat(SETTINGS2_RESERVED_F4_EEPROM, 0);
   writeInt(SETTINGS2_FEATURE_FLAGS_EEPROM, 0);
   writeInt(SETTINGS2_CRC_EEPROM, Crc_sure(Compute_settings2_crc_from_eeprom));
@@ -489,6 +493,7 @@ static void Write_settings2_block()
   writeInt(SPEED_CAP_EEPROM, controller.speed_cap);
   writeFloat(OVERSPEED_EEPROM, (float)controller.overspeed);
   writeFloat(ID_FOLLOW_EEPROM, (float)controller.id_follow);
+  writeFloat(VEL_ANTI_WINDUP_EEPROM, (float)controller.vel_anti_windup);
   writeInt(SETTINGS2_CRC_EEPROM, Crc_sure(Compute_settings2_crc_from_eeprom));
 }
 
